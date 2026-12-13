@@ -279,12 +279,18 @@ def test_install_new_sections(benchmark: BenchmarkFixture) -> None:
     benchmark.pedantic(work, setup=_parsed(_section_doc(50, 20)), rounds=200)
 
 
-@pytest.mark.parametrize("trailing_kvs", [0, 10_000])
+@pytest.mark.parametrize("unrelated_kvs", [0, 10_000])
 def test_add_remove_implicit_child(
-    benchmark: BenchmarkFixture, trailing_kvs: int
+    benchmark: BenchmarkFixture, unrelated_kvs: int
 ) -> None:
-    src = "[scope.first]\nx = 0\n[other]\n" + "".join(
-        f"k{i} = {i}\n" for i in range(trailing_kvs)
+    # Neither the parent's intervening scalar siblings nor the document tail
+    # should be scanned to add and remove its last section.
+    siblings = unrelated_kvs // 10
+    src = (
+        "scope.first.x = 0\n"
+        + "".join(f"scope.k{i} = {i}\n" for i in range(siblings))
+        + "[scope.first.child]\nx = 0\n[other]\n"
+        + "".join(f"k{i} = {i}\n" for i in range(unrelated_kvs - siblings))
     )
 
     def work(doc: Document) -> None:

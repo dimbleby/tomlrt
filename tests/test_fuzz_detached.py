@@ -285,7 +285,10 @@ def _run_program(src: str, seed: int) -> None:
                 # keeps its key and renders `k = []`, which is a shape
                 # nothing else here produces.
                 if len(aot) and rng.getrandbits(1):
-                    aot.pop(rng.randrange(len(aot)))
+                    popped = aot.pop(rng.randrange(len(aot)))
+                    private_entry = popped._layout_root  # noqa: SLF001
+                    assert private_entry is not None
+                    _check_orphan(private_entry, "popped AoT entry")
                 else:
                     aot.append({f"e{step}": step})
         elif op == "attach_commented":
@@ -330,13 +333,16 @@ def _run_program(src: str, seed: int) -> None:
         # the orphan's, and the destination has already been checked.
         private = orphan._layout_root  # noqa: SLF001
         if private is not None and private is not doc:
-            check_slot_chain(private, f"{ctx} [orphan]")
-            check_view_caches(private, f"{ctx} [orphan]")
-            assert foreign_refs(private) == [], f"{ctx}: orphan holds a foreign ref"
-            left = tomlrt.dumps(private)
-            assert tomli.loads(left) == private.to_dict(), (
-                f"{ctx}: orphan render disagrees with its model"
-            )
+            _check_orphan(private, f"{ctx} [orphan]")
+
+
+def _check_orphan(private: Document, ctx: str) -> None:
+    check_slot_chain(private, ctx)
+    check_view_caches(private, ctx)
+    assert foreign_refs(private) == [], f"{ctx}: orphan holds a foreign ref"
+    assert tomli.loads(tomlrt.dumps(private)) == private.to_dict(), (
+        f"{ctx}: orphan render disagrees with its model"
+    )
 
 
 @pytest.mark.parametrize("src", _SHAPES)

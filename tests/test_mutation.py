@@ -2543,6 +2543,29 @@ def test_aot_pop_insert_reattaches_empty_entry() -> None:
     assert _reparses(out) == doc.to_dict()
 
 
+def test_popped_synthetic_entry_can_become_an_implicit_section() -> None:
+    doc = tomlrt.Document()
+    doc["rows"] = AoT([{}])
+    rows = doc.aot("rows")
+    entry = rows.pop()
+    entry["child"] = Table.section({"k": 1})
+    doc["out"] = entry
+    assert tomlrt.dumps(doc) == td("""
+        rows = []
+
+        [out.child]
+        k = 1
+        """)
+    rows.append(doc.pop("out"))
+    assert rows[0] is entry
+    assert tomlrt.dumps(doc) == td("""
+        [[rows]]
+
+        [rows.child]
+        k = 1
+        """)
+
+
 def test_aot_replace_with_removed_section_preserves_nested_live_view() -> None:
     source = tomlrt.loads(
         td("""
@@ -9994,6 +10017,66 @@ def test_has_header_drives_custom_sort_key() -> None:
         """)
 
 
+def test_has_header_finds_borrowed_layout_in_factories() -> None:
+    child = tomlrt.loads("[s]\nx=23\n").table("s")
+    factory = Table.section({"child": child})
+    assert factory.has_header("child")
+    assert tomlrt.dumps(factory) == td("""
+        [child]
+        x=23
+        """)
+    wrapper = Table.section({"rows": AoT([{"id": 1}, {"nested": factory}])})
+    assert wrapper.has_header("rows")
+    assert tomlrt.dumps(wrapper) == td("""
+        [[rows]]
+        id = 1
+
+        [[rows]]
+
+        [rows.nested.child]
+        x=23
+        """)
+
+
+def test_has_header_after_removing_scattered_last_child() -> None:
+    doc = tomlrt.loads(
+        td("""
+        [p.first]
+        [q.foreign]
+        [p.last]
+        """)
+    )
+    parent = doc.table("p")
+    del parent["last"]
+    assert doc.has_header("p")
+    parent["new"] = Table.section()
+    assert tomlrt.dumps(doc) == td("""
+        [p.first]
+        [p.new]
+        [q.foreign]
+        """)
+
+
+def test_dotted_table_regains_header_after_removing_its_only_section() -> None:
+    doc = tomlrt.loads(
+        td("""
+        p.keep = 1
+        [q.foreign]
+        [p.last]
+        """)
+    )
+    parent = doc.table("p")
+    del parent["last"]
+    assert not doc.has_header("p")
+    parent["new"] = Table.section()
+    assert doc.has_header("p")
+    assert tomlrt.dumps(doc) == td("""
+        p.keep = 1
+        [p.new]
+        [q.foreign]
+        """)
+
+
 def test_sort_leaf_kvs_preserves_leading_and_eol_comments() -> None:
     src = td("""
         # preamble
@@ -13753,6 +13836,26 @@ def test_overwrite_root_section_with_mixed_implicit_preserves_spacing() -> None:
         q = 2
         """)
     assert _reparses(out) == doc.to_dict()
+
+
+def test_detached_forward_declared_table_keeps_compact_section_spacing() -> None:
+    source = tomlrt.loads(
+        td("""
+        [p.a.x]
+        k=1
+        [p]
+        a.q=2
+        """)
+    )
+    a = source.table("p").pop("a")
+    a["y"] = Table.section({"n": 2})
+    assert tomlrt.dumps(a) == td("""
+        q=2
+        [x]
+        k=1
+        [y]
+        n = 2
+        """)
 
 
 def test_clear_reordered_children_does_not_retain_departing_tail_header() -> None:

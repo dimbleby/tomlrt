@@ -814,6 +814,9 @@ class Container(_View, dict[str, Any]):
         For example, ``[a.b]`` makes ``doc.has_header("a")`` true, even
         though ``a`` has no header of its own. Returns ``False`` for missing
         keys and values written entirely as key-value lines.
+
+        For an unattached factory, this inspects layout its inputs already
+        have, not headers that would be synthesized on attachment.
         """
         return _layout_ops.binding_has_header(self, key)
 
