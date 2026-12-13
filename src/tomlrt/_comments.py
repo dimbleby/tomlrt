@@ -175,8 +175,7 @@ class LeadingCommentView(_SlotKeyedView[tuple[str, ...]]):
 
     @override
     def _get(self, slot: KVSlot) -> tuple[str, ...] | None:
-        _above, attached, _indent = _split_attached_block(slot.leading)
-        return _lines_to_comments(attached) if "#" in attached else None
+        return _extract_leading_comments(slot.leading) or None
 
     @override
     def _clear(self, slot: KVSlot) -> None:

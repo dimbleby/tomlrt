@@ -597,10 +597,7 @@ class AoT(_View, list["Table"]):
         empty table.
         """
         body = _prepare_aot_entries((entry,))[0] if entry is not None else None
-        if self._layout_root is None:
-            list.append(self, _make_unattached_entry(body))
-            return self[-1]
-        return _layout_ops.add_aot_entry(self, body)
+        return self._append_validated(body)
 
     # Each of these must route attached vs. detached AoTs differently:
     # inherited `list` behaviour alone would corrupt the doc-stream.
@@ -680,12 +677,13 @@ class AoT(_View, list["Table"]):
         entry = _prepare_aot_entries((value,))[0]
         self._append_validated(entry)
 
-    def _append_validated(self, entry: Mapping[str, TomlInput]) -> None:
-        """Append an entry that has passed bulk-mutation preflight."""
+    def _append_validated(self, entry: Mapping[str, TomlInput] | None) -> Table:
+        """Append an entry that has passed validation."""
         if self._layout_root is None:
-            list.append(self, _make_unattached_entry(entry))
-            return
-        _layout_ops.add_aot_entry(self, entry)
+            created = _make_unattached_entry(entry)
+            list.append(self, created)
+            return created
+        return _layout_ops.add_aot_entry(self, entry)
 
     @override
     def extend(self, values: Iterable[Table | Mapping[str, TomlInput]]) -> None:
