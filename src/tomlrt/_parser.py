@@ -1,6 +1,6 @@
 """Hand-written recursive-descent parser.
 
-Walks source via `_Scanner`, building the physical slot run and
+Walks source via `_Scanner`, streaming slots into the document and
 validating declarations against the logical views as they are opened.
 """
 
@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from tomlrt._build import _apply_header, _apply_kv, _finish_document
 from tomlrt._container import Document
 from tomlrt._scanner import _Scanner
-from tomlrt._slots import AoTEntry, KVSlot, StructuralHeaderSlot, stitch_run
+from tomlrt._slots import _ORDER_GAP, KVSlot, StructuralHeaderSlot
 from tomlrt._trivia import leading_has_blank_line, split_eol_section
 from tomlrt._validator import check_inline_key_conflict
 from tomlrt._values import (
@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
 
 class _Parser:
-    __slots__ = ("_doc", "_error", "_host", "_sc", "_value_depth")
+    __slots__ = ("_doc", "_error", "_host", "_next_order", "_sc", "_value_depth")
 
     _MAX_VALUE_DEPTH = 100
 
@@ -37,19 +37,21 @@ class _Parser:
         self._error = self._sc.error
         self._doc = Document()
         self._host: Container = self._doc
+        self._next_order = _ORDER_GAP
         self._value_depth = 0
 
     def parse(self) -> Document:
-        slots: list[Slot] = []
         trailing = ""
         sc = self._sc
         src = sc.src
         end = sc.end
+        doc = self._doc
         # The document's most recent inter-section gap is the one that
         # decides ``section_blank_separated``, so keep the gap itself
         # and classify it once at the end rather than at every header.
         latest_section_gap: str | None = None
         seen_header = False
+        prev: Slot | None = None
 
         while sc.pos < end:
             leading = sc.scan_trivia()
@@ -70,19 +72,23 @@ class _Parser:
                 raise sc.error(msg)
             else:
                 slot = self._parse_key_value(leading)
-            slots.append(slot)
+            slot._prev = prev  # noqa: SLF001
+            if prev is not None:
+                prev._next = slot  # noqa: SLF001
+            else:
+                doc._head = slot  # noqa: SLF001
+            prev = slot
 
-        stitch_run(None, slots, None)
+        doc._tail = prev  # noqa: SLF001
         _finish_document(
-            self._doc,
-            slots,
+            doc,
             trailing=trailing,
             newline=sc.detected_newline(),
             section_blank_separated=(
                 latest_section_gap is None or leading_has_blank_line(latest_section_gap)
             ),
         )
-        return self._doc
+        return doc
 
     def _parse_header(self, leading: str) -> StructuralHeaderSlot:
         """Parse a ``[a.b]`` / ``[[a.b]]`` header.
@@ -92,14 +98,13 @@ class _Parser:
         sc = self._sc
         src = sc.src
         header_at = sc.pos
-        new_entry: AoTEntry | None
         if src.startswith("[[", sc.pos):
             sc.pos += 2
-            new_entry = AoTEntry()
+            is_aot = True
             closer, what = "]]", "array-of-tables"
         else:
             sc.pos += 1
-            new_entry = None
+            is_aot = False
             closer, what = "]", "table"
 
         inner_pre = sc.scan_inline_ws_text()
@@ -113,16 +118,17 @@ class _Parser:
         eol = sc.scan_eol()
         slot = StructuralHeaderSlot(
             leading,
-            None,
             eol,
             key_parts,
             key_seps,
             path,
             inner_pre,
             inner_post,
-            new_entry,
-            synthetic=False,
+            is_aot,
+            False,  # noqa: FBT003
         )
+        slot._order = self._next_order  # noqa: SLF001
+        self._next_order += _ORDER_GAP
         self._host = _apply_header(self._doc, slot, self._error, header_at)
         return slot
 
@@ -148,7 +154,6 @@ class _Parser:
         host = self._host
         slot = KVSlot(
             leading,
-            host._owner_aot_entry,  # noqa: SLF001
             eol,
             host._path,  # noqa: SLF001
             key_parts,
@@ -158,6 +163,8 @@ class _Parser:
             post_eq,
             value,
         )
+        slot._order = self._next_order  # noqa: SLF001
+        self._next_order += _ORDER_GAP
         _apply_kv(slot, host, self._error, key_at)
         return slot
 

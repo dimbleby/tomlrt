@@ -23,13 +23,14 @@ The implementation has a physical linked stream of slots underneath logical
 representations consistent:
 
 - Slot order comes from the linked stream and strictly increasing `_order`
-  keys. All splices go through the established layout primitives.
-- `Container._refs` and each `_index` bucket are ordered projections of that
-  stream. `slot_local_key(slot, container)` is derived, never stored;
-  slot back-pointers compare containers by identity, not dict equality.
-- `Container._body_tail`, slot back-pointers, AoT ownership, and live-view
-  attachment state must remain correct after inserts, deletes, moves, copies,
-  and rehoming.
+  keys. Post-parse splices go through the established layout primitives.
+- `Container._bindings` maps direct leaf keys to their `KVSlot`,
+  `Container._dotted_kvs` tracks outer-hosted dotted KVs on implicit
+  tables, and `StructuralHeaderSlot.container` links headers to their
+  owning `Table`.
+- `Container._body_tail`, `Container._tail_header`, AoT entry identity,
+  and live-view attachment state must remain correct after inserts,
+  deletes, moves, copies, and rehoming.
 - Inline arrays and tables share comma-value boundary rules. Trivia can span
   adjacent items; EOL content belongs to the left item, above-item comments to
   the right, and blank-only regions remain positional.

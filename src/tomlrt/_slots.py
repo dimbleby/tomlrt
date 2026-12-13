@@ -2,13 +2,13 @@
 
 A document is an intrusive doubly linked list of physical slots:
 ``KVSlot`` for ``key = value`` lines and ``StructuralHeaderSlot`` for
-``[a.b]`` / ``[[a.b]]`` headers. Containers index slots directly;
-each slot keeps back-pointers to the containers that index it.
+``[a.b]`` / ``[[a.b]]`` headers.
 """
 
 from __future__ import annotations
 
 import copy
+import sys
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -16,8 +16,6 @@ if TYPE_CHECKING:
 
     from tomlrt._container import Container
     from tomlrt._values import Value
-
-import sys
 
 if sys.version_info >= (3, 12):
     from typing import override  # pragma: no cover -- Python >= 3.12
@@ -33,17 +31,6 @@ from tomlrt._values import (
 )
 
 # ---------------------------------------------------------------------------
-# AoT entry token (physical ownership marker)
-# ---------------------------------------------------------------------------
-
-
-class AoTEntry:
-    """Identity shared by the slots and containers of one array-of-tables entry."""
-
-    __slots__ = ()
-
-
-# ---------------------------------------------------------------------------
 # Slot base + kinds
 # ---------------------------------------------------------------------------
 
@@ -52,8 +39,8 @@ class Slot:
     """Base for physical slots, subclassed by `KVSlot` and `StructuralHeaderSlot`.
 
     Every slot spells one physical line as ``leading`` + body + ``eol``;
-    those trivia fields, plus ``owner_aot_entry``, live here so every kind
-    exposes them uniformly and only the body differs.
+    those trivia fields live here so every kind exposes them uniformly
+    and only the body differs.
 
     Deliberately not an `abc.ABC`: an `ABCMeta` metaclass would slow every
     `isinstance(slot, KVSlot)` / `isinstance(slot, StructuralHeaderSlot)`
@@ -62,26 +49,21 @@ class Slot:
 
     Constructor fields are positional and required — a slot is built once
     per line and keyword binding roughly doubles that cost. ``_prev`` /
-    ``_next`` / ``_order`` / ``_containers`` are runtime wiring, initialized
-    independently for every new slot. Concrete constructors initialize
-    inherited fields directly to avoid a base-initializer call per line.
+    ``_next`` / ``_order`` are runtime wiring, initialized independently
+    for every new slot. Concrete constructors initialize inherited fields
+    directly to avoid a base-initializer call per line.
     """
 
     __slots__ = (
-        "_containers",
         "_next",
         "_order",
         "_prev",
         "eol",
         "leading",
-        "owner_aot_entry",
     )
 
     leading: str
     """Trivia before the slot's own text: blank lines, comment lines, indent."""
-
-    owner_aot_entry: AoTEntry | None
-    """The AoT entry that physically contains this slot, if any."""
 
     eol: str
     """Trivia after the slot's own text: gap, comment, line terminator.
@@ -95,30 +77,16 @@ class Slot:
     _order: int
     """Doc-stream order key: strictly increasing along ``_next``.
 
-    Lets "which slot comes first?" — and so where a ref belongs in a
-    doc-ordered ``Container._refs`` — be a comparison rather than a walk.
-    Maintained by `stitch_run`; meaningless for an unlinked slot, which
-    is stamped afresh when spliced back in.
-    """
-    _containers: list[Container]
-    """Containers that index this slot, compared by identity.
-
-    Bounded length (≤ path depth + 1). AoT removal uses this to scrub
-    memberships in O(depth) per slot instead of O(siblings) per container.
+    Maintained by `stitch_run` (and streaming parse append); meaningless
+    for an unlinked slot, which is stamped afresh when spliced back in.
     """
 
     def __deepcopy__(self, memo: dict[int, object]) -> Slot:
         """Copy the slot's own state, sharing everything immutable.
 
-        Clones start with empty refs and no doc-stream links; callers
-        file new refs and splice them in themselves. Following
-        ``_prev``/``_next`` would drag the whole source document in.
-
-        Values follow their own sharing policy: even a scalar can hold
-        a mutable Python payload. Trivia, paths and key parts can be
-        shared. Constructors supply independent links and ref lists.
-        The clone registers itself in ``memo``; slot-run copying calls
-        this method directly.
+        Clones start with no doc-stream links; callers splice them in
+        themselves. Following ``_prev``/``_next`` would drag the whole
+        source document in.
         """
         raise NotImplementedError
 
@@ -158,7 +126,6 @@ class KVSlot(Slot):
     def __init__(
         self,
         leading: str,
-        owner_aot_entry: AoTEntry | None,
         eol: str,
         host_path: tuple[str, ...],
         key_parts: tuple[str, ...],
@@ -169,12 +136,10 @@ class KVSlot(Slot):
         value: Value,
     ) -> None:
         self.leading = leading
-        self.owner_aot_entry = owner_aot_entry
         self.eol = eol
         self._prev = None
         self._next = None
         self._order = 0
-        self._containers = []
         self.host_path = host_path
         self.key_parts = key_parts
         self.key_seps = key_seps
@@ -190,7 +155,6 @@ class KVSlot(Slot):
             value = copy.deepcopy(value, memo)
         new = KVSlot(
             self.leading,
-            None,
             self.eol,
             self.host_path,
             self.key_parts,
@@ -214,14 +178,15 @@ class KVSlot(Slot):
 class StructuralHeaderSlot(Slot):
     """One ``[a.b]`` or ``[[a.b]]`` header line.
 
-    ``entry`` is the discriminator: AoT-entry headers carry an
-    :class:`AoTEntry`, plain table headers carry ``None``.
+    ``is_aot`` distinguishes ``[[a.b]]`` from ``[a.b]``; ``container``
+    names the live `Table` that owns this header once bound.
     """
 
     __slots__ = (
-        "entry",
+        "container",
         "inner_post",
         "inner_pre",
+        "is_aot",
         "key_parts",
         "key_path",
         "key_seps",
@@ -234,52 +199,52 @@ class StructuralHeaderSlot(Slot):
     inner_pre: str
     inner_post: str
 
-    entry: AoTEntry | None
-    """The AoT entry this header opens; ``None`` for a plain table."""
+    is_aot: bool
+    """Whether this header spells an ``[[array.of.tables]]`` entry."""
 
     synthetic: bool
     """Whether mutation may omit this header when its section becomes implicit."""
 
+    container: Container | None
+    """The logical `Table` owning this header, or ``None`` while unattached."""
+
     def __init__(
         self,
         leading: str,
-        owner_aot_entry: AoTEntry | None,
         eol: str,
         key_parts: tuple[str, ...],
         key_seps: tuple[str, ...],
         key_path: tuple[str, ...],
         inner_pre: str,
         inner_post: str,
-        entry: AoTEntry | None,
+        is_aot: bool,  # noqa: FBT001
         synthetic: bool,  # noqa: FBT001
     ) -> None:
         self.leading = leading
-        self.owner_aot_entry = owner_aot_entry
         self.eol = eol
         self._prev = None
         self._next = None
         self._order = 0
-        self._containers = []
         self.key_parts = key_parts
         self.key_seps = key_seps
         self.key_path = key_path
         self.inner_pre = inner_pre
         self.inner_post = inner_post
-        self.entry = entry
+        self.is_aot = is_aot
         self.synthetic = synthetic
+        self.container = None
 
     @override
     def __deepcopy__(self, memo: dict[int, object]) -> StructuralHeaderSlot:
         new = StructuralHeaderSlot(
             self.leading,
-            None,
             self.eol,
             self.key_parts,
             self.key_seps,
             self.key_path,
             self.inner_pre,
             self.inner_post,
-            None,
+            self.is_aot,
             self.synthetic,
         )
         memo[id(self)] = new
@@ -287,7 +252,7 @@ class StructuralHeaderSlot(Slot):
 
     @override
     def render(self) -> str:
-        open_br, close_br = ("[[", "]]") if self.entry is not None else ("[", "]")
+        open_br, close_br = ("[[", "]]") if self.is_aot else ("[", "]")
         return (
             f"{self.leading}{open_br}{self.inner_pre}"
             f"{render_dotted(self.key_parts, self.key_seps)}"
@@ -299,22 +264,20 @@ def synthetic_header(
     path: tuple[str, ...],
     leading: str,
     nl: str,
-    owner: AoTEntry | None,
     *,
     opens_entry: bool = False,
 ) -> StructuralHeaderSlot:
-    """Spell a new section or entry header in its destination's physical scope."""
+    """Spell a new section or entry header."""
     return StructuralHeaderSlot(
         leading,
-        owner,
         nl,
         make_keyparts(path),
         (".",) * (len(path) - 1),
         path,
         "",
         "",
-        owner if opens_entry else None,
-        synthetic=True,
+        opens_entry,
+        True,  # noqa: FBT003
     )
 
 
@@ -364,11 +327,11 @@ that the window is exhausted again immediately.
 def stitch_run(prev: Slot | None, run: Sequence[Slot], nxt: Slot | None) -> None:
     """Link ``run``, in order, between ``prev`` and ``nxt``, stamping order keys.
 
-    The sole point where slots join a doc-stream, so the sole point
-    responsible for keeping :attr:`Slot._order` monotone. The whole
-    run's keys are allocated up front, from the stream state before any
-    of it is linked. The caller is responsible for the document's own
-    head and tail.
+    Every post-parse splice enters the doc-stream here (the parser
+    streams initial slots directly in source order). The whole run's
+    keys are allocated up front, from the stream state before any of it
+    is linked. The caller is responsible for the document's own head and
+    tail.
     """
     key, step = _order_run_between(prev, nxt, len(run))
     for slot in run:
@@ -473,7 +436,6 @@ def retarget_slot_newlines(slot: Slot, target: str) -> None:
 
 
 __all__ = [
-    "AoTEntry",
     "KVSlot",
     "Slot",
     "StructuralHeaderSlot",

@@ -39,6 +39,7 @@ import tomli
 import tomlrt
 from tomlrt import AoT, Array, Table
 from tomlrt._container import _is_section
+from tomlrt._layout_ops import _STALE_TAIL, _iter_subtree_headers
 from tomlrt._slots import KVSlot, StructuralHeaderSlot
 
 if TYPE_CHECKING:
@@ -191,6 +192,7 @@ def check_slot_chain(doc: Document, ctx: str) -> None:
     for a, b in itertools.pairwise(slots):
         assert b._prev is a, f"{ctx}: broken back-link"  # noqa: SLF001
         assert a._order < b._order, f"{ctx}: order keys are not increasing"  # noqa: SLF001
+        assert a.eol.endswith("\n"), f"{ctx}: non-tail slot lacks line terminator"
 
 
 def _containers(doc: Document) -> list[Container]:
@@ -210,61 +212,126 @@ def _containers(doc: Document) -> list[Container]:
     return out
 
 
-def _expected_body_tail(c: Container) -> Slot | None:
-    """Derive the body tail independently from the complete refs."""
-    owner = c._owner_aot_entry  # noqa: SLF001
-    for slot in reversed(c._refs):  # noqa: SLF001
-        if isinstance(slot, KVSlot) and slot.owner_aot_entry is owner:
-            return slot
-    return c._header  # noqa: SLF001
+def _expected_body_tail(c: Container, doc: Document, slots: list[Slot]) -> Slot | None:
+    """Derive a headed container's body tail independently from the slot chain."""
+    header = c._header  # noqa: SLF001
+    if header is not None:
+        cur: Slot = header
+        while isinstance(cur._next, KVSlot) and cur._next.host_path == c._path:  # noqa: SLF001
+            cur = cur._next  # noqa: SLF001
+        return cur
+    if c is not doc:
+        return None
+    tail: Slot | None = None
+    for slot in slots:
+        if isinstance(slot, StructuralHeaderSlot):
+            break
+        assert isinstance(slot, KVSlot)
+        assert slot.host_path == (), "root KV before first header must have host ()"
+        tail = slot
+    return tail
 
 
 def check_view_caches(doc: Document, ctx: str) -> None:
-    """Assert every container's projections of the slot stream agree with it.
+    """Assert every container's header, body tail, bindings, and dotted KVs match."""
+    slots = _chain(doc)
+    pos = {id(s): i for i, s in enumerate(slots)}
+    containers = _containers(doc)
+    containers_by_id = {id(c): c for c in containers}
 
-    ``_refs``, ``_bindings`` and ``_body_tail`` are caches over the one
-    source of physical order, the doc-stream linked list. A mutation
-    that files a ref out of order, or leaves a bucket naming a slot the
-    walk no longer reaches, still renders correctly -- the renderer
-    walks the stream, not the caches -- and only fails later, when an
-    insertion consults a cache to decide where a slot belongs.
-    """
-    pos = {id(s): i for i, s in enumerate(_chain(doc))}
-    for c in _containers(doc):
+    governing_header: dict[int, StructuralHeaderSlot | None] = {}
+    cur_header: StructuralHeaderSlot | None = None
+    for slot in slots:
+        if isinstance(slot, StructuralHeaderSlot):
+            assert slot.container is not None, f"{ctx}: header missing container"
+            assert id(slot.container) in containers_by_id, (
+                f"{ctx}: header owner {slot.container._path} is unreachable"  # noqa: SLF001
+            )
+            assert slot.container._header is slot, (  # noqa: SLF001
+                f"{ctx}: header.container._header mismatch"
+            )
+            cur_header = slot
+        else:
+            governing_header[id(slot)] = cur_header
+
+    expected_dotted: dict[int, list[KVSlot]] = {}
+    bound_kvs: set[int] = set()
+
+    for c in containers:
         where = f"{ctx}: {c._path}"  # noqa: SLF001
-        assert len({id(s) for s in c._refs}) == len(c._refs), (  # noqa: SLF001
-            f"{where}: slot is indexed more than once"
-        )
-        for slot in c._refs:  # noqa: SLF001
-            assert id(slot) in pos, f"{where}: ref names a slot off the chain"
-        order = [pos[id(slot)] for slot in c._refs]  # noqa: SLF001
-        assert order == sorted(order), f"{where}: _refs is not in doc order"
-
-        want = _expected_body_tail(c)
-        assert c._body_tail is want, (  # noqa: SLF001
-            f"{where}: _body_tail is stale (got {c._body_tail!r}, want {want!r})"  # noqa: SLF001
-        )
-
-        for slot in c._refs:  # noqa: SLF001
-            owners = slot._containers  # noqa: SLF001
-            assert len({id(owner) for owner in owners}) == len(owners), (
-                f"{where}: duplicate container back-pointer"
-            )
-            assert any(back is c for back in slot._containers), (  # noqa: SLF001
-                f"{where}: slot does not back-point to this container"
-            )
         own_header = c._header  # noqa: SLF001
         if own_header is not None:
-            own_path = c._path  # noqa: SLF001
-            assert isinstance(own_header, StructuralHeaderSlot), (
-                f"{where}: _header does not name a header"
+            assert isinstance(own_header, StructuralHeaderSlot)
+            assert id(own_header) in pos, f"{where}: _header is off the chain"
+            assert own_header.key_path == c._path, f"{where}: _header path mismatch"  # noqa: SLF001
+            assert own_header.container is c, f"{where}: _header.container mismatch"
+            assert own_header.is_aot == isinstance(c._host, AoT), (  # noqa: SLF001
+                f"{where}: _header.is_aot disagrees with _host"
             )
-            assert own_header.key_path == own_path, f"{where}: _header path mismatch"
+            assert c._dotted_kvs is None, (  # noqa: SLF001
+                f"{where}: headed container should not carry _dotted_kvs"
+            )
 
-        expected = {
-            slot.key_path[-1]: slot
-            for slot in c._refs  # noqa: SLF001
-            if isinstance(slot, KVSlot)
-            and slot.host_path + slot.key_path[:-1] == c._path  # noqa: SLF001
+        want_tail = _expected_body_tail(c, doc, slots)
+        assert c._body_tail is want_tail, (  # noqa: SLF001
+            f"{where}: _body_tail is stale (got {c._body_tail!r}, want {want_tail!r})"  # noqa: SLF001
+        )
+        if c._tail_header is not _STALE_TAIL:  # noqa: SLF001
+            want_th = max(
+                _iter_subtree_headers(c),
+                key=lambda s: pos[id(s)],
+                default=None,
+            )
+            assert c._tail_header is want_th, (  # noqa: SLF001
+                f"{where}: _tail_header is stale "
+                f"(got {c._tail_header!r}, want {want_th!r})"  # noqa: SLF001
+            )
+
+        if c._dotted_kvs is not None:  # noqa: SLF001
+            assert c._dotted_kvs, f"{where}: empty _dotted_kvs list should be None"  # noqa: SLF001
+            assert len({id(s) for s in c._dotted_kvs}) == len(c._dotted_kvs), (  # noqa: SLF001
+                f"{where}: duplicate slot in _dotted_kvs"
+            )
+            for kv in c._dotted_kvs:  # noqa: SLF001
+                assert id(kv) in pos, f"{where}: _dotted_kvs names a slot off the chain"
+            order = [pos[id(kv)] for kv in c._dotted_kvs]  # noqa: SLF001
+            assert order == sorted(order), f"{where}: _dotted_kvs is not in doc order"
+
+        expected_leaf_keys = {
+            k
+            for k, v in dict.items(c)
+            if not _is_section(v) and not (isinstance(v, AoT) and v)
         }
-        assert c._bindings == expected, f"{where}: stale direct KV bindings"  # noqa: SLF001
+        assert set(c._bindings) == expected_leaf_keys, (  # noqa: SLF001
+            f"{where}: _bindings keys disagree with dict storage"
+        )
+
+        for k, kv in c._bindings.items():  # noqa: SLF001
+            assert id(kv) in pos, f"{where}: _bindings[{k!r}] is off the chain"
+            assert id(kv) not in bound_kvs, (
+                f"{where}: _bindings[{k!r}] bound by multiple containers"
+            )
+            assert kv.key_path[-1] == k, f"{where}: _bindings[{k!r}] key mismatch"
+            assert kv.host_path + kv.key_path[:-1] == c._path, (  # noqa: SLF001
+                f"{where}: _bindings[{k!r}] host/path mismatch"
+            )
+            bound_kvs.add(id(kv))
+            cur: Container | None = c
+            while cur is not None and cur._path != kv.host_path:  # noqa: SLF001
+                expected_dotted.setdefault(id(cur), []).append(kv)
+                cur = cur._parent  # noqa: SLF001
+            assert cur is not None, f"{where}: kv.host_path not an ancestor"
+            assert governing_header[id(kv)] is cur._header, (  # noqa: SLF001
+                f"{where}: KV governing header disagrees with host container"
+            )
+
+    for slot in slots:
+        if isinstance(slot, KVSlot):
+            assert id(slot) in bound_kvs, (
+                f"{ctx}: KVSlot {slot.host_path + slot.key_path} missing from _bindings"
+            )
+
+    for c in containers:
+        want = sorted(expected_dotted.get(id(c), []), key=lambda s: pos[id(s)])
+        got = c._dotted_kvs or []  # noqa: SLF001
+        assert got == want, f"{ctx}: {c._path}: _dotted_kvs mismatch"  # noqa: SLF001
