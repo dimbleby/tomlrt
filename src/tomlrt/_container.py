@@ -996,7 +996,7 @@ class Container(_View, dict[str, Any]):
         _layout_ops.populate_promoted_inline_entries(result, entries)
         new_header = result._header  # noqa: SLF001
         assert new_header is not None
-        _layout_ops.restore_captured_leading(new_header, saved_leading, from_kv=True)
+        _layout_ops.restore_promoted_leading(new_header, saved_leading)
         new_header.eol = saved_eol
         return result
 
@@ -1050,7 +1050,7 @@ class Container(_View, dict[str, Any]):
         # the last entry's last slot.
         first_header = result[0]._header  # noqa: SLF001
         assert first_header is not None
-        _layout_ops.restore_captured_leading(first_header, saved_leading, from_kv=True)
+        _layout_ops.restore_promoted_leading(first_header, saved_leading)
         last_slot = result[-1]._body_tail  # noqa: SLF001
         assert last_slot is not None
         if "#" in saved_eol and "#" not in last_slot.eol:

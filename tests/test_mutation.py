@@ -3025,9 +3025,11 @@ def test_aot_setitem_negative_index() -> None:
 
 def test_aot_extended_slice_captures_source_bodies() -> None:
     src = td("""
+        # first above
         [[items]] # first
         x = 0x01 # one
 
+        # second above
         [[items]] # second
         x = 0x02 # two
         """)
@@ -3040,10 +3042,12 @@ def test_aot_extended_slice_captures_source_bodies() -> None:
     second["held"] = False
     out = tomlrt.dumps(doc)
     assert out == td("""
-        [[items]] # first
+        # second above
+        [[items]] # second
         x = 0x02 # two
 
-        [[items]] # second
+        # first above
+        [[items]] # first
         x = 0x01 # one
         """)
     assert _reparses(out) == doc.to_dict()
@@ -3129,10 +3133,10 @@ def test_aot_whole_body_capture_preserves_layout(
     else:
         items[:] = [body, {"tail": 2}]
     header = "[[items]]"
-    if operation in {"replace", "resize"}:
-        header += " # retained"
-    elif kind in {"section", "aot"}:
+    if kind in {"section", "aot"}:
         header += " # source"
+    elif operation in {"replace", "resize"}:
+        header += " # retained"
     expected = f"{header}\n'x'  =  0x01 # keep\n"
     if operation == "resize":
         expected += td("""
@@ -3764,13 +3768,13 @@ def test_aot_extended_slice_captures_nested_entry_blocks() -> None:
     displaced[0]["n"] = 99
     out = tomlrt.dumps(doc)
     assert out == td("""
-        [[items]] # first
+        [[items]] # second
         x = 0x02
 
         [[items.sub]]
         n = 0x22 # two
 
-        [[items]] # second
+        [[items]] # first
         x = 0x01
 
         [[items.sub]]
@@ -12711,7 +12715,7 @@ def test_adopt_private_section_unfiles_stale_bindings_for_nested_headers() -> No
     out = tomlrt.dumps(doc)
     assert out == td("""
         [albums]
-            [albums.name]
+          [albums.name]
         [albums.name.k2]
         w = 1
         """)
