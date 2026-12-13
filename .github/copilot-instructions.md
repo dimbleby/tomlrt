@@ -80,10 +80,8 @@ Python 3.11–3.15. `ty` is a second, independent type-checker (run via
   an ordinary function call loses only a few ns to them, well below what
   any benchmark here can resolve. At call sites, ruff `FBT003` rejects
   a bare boolean *literal* (a name is fine);
-  take a targeted `# noqa` where the win is measured, as `_inline_ops`
-  and `Boundary.capture` do, and leave the keyword where it is not, as
-  the two `StructuralHeaderSlot(…, synthetic=…)` calls do — those are
-  worth less than the measurement's own noise floor.
+  take a targeted `# noqa` where the win is measured, as `_inline_ops`,
+  `_parser`, `_slots.synthetic_header`, and `Boundary.capture` do.
   Targeted `FBT001` / `FBT002` suppressions on record constructor
   signatures preserve this positional convention.
 - **`from __future__ import annotations`** at the top of every module
@@ -172,42 +170,37 @@ them. Read roughly in this order:
 - **`_scalar.py`** — Python-to-TOML scalar predicates / coercion
   helpers (`is_scalar`, etc.). Depends on `_values` only.
 - **`_slots.py`** — the **physical slot stream**:
-  - `Slot` — base; carries the whole-line trivia (`leading: str`,
-    `eol: str` — the line's whole end-of-line run, gap + comment +
-    terminator, verbatim, so that a line's tail costs the cycle
-    collector nothing) that every slot kind has, `_prev` / `_next`
-    intrusive linked-list pointers, the `_order` doc-stream order
-    key, `owner_aot_entry`, and a
-    `_containers` back-pointer list (every container indexing the
-    slot — bounded by path depth, used for O(depth) membership scrub on
-    AoT removal).
+  - `Slot` — base; carries whole-line trivia (`leading: str`, `eol: str`
+    — the line's whole end-of-line run, gap + comment + terminator,
+    verbatim, so that a line's tail costs the cycle collector nothing)
+    and intrusive linked-list pointers (`_prev`, `_next`, `_order`).
   - `KVSlot` — one `key = value` line (`host_path`, `key_parts`,
-    `key_seps`, `key_path`, `value`).
+    `key_seps`, `key_path`, `pre_eq`, `post_eq`, `value`).
   - `StructuralHeaderSlot` — one `[a.b]` / `[[a.b]]` header
-    (`key_parts`, `key_seps`, `key_path`, `entry`, `synthetic`);
-    `entry` is the discriminator: `None` for a plain table header.
-  - `AoTEntry` — identity-only ownership marker for an `[[a]]` entry.
-    The entry table holds its own header; the token indexes nothing.
-  Containers retain ordered slot references directly; there is no
-  per-membership record.
+    (`key_parts`, `key_seps`, `key_path`, `inner_pre`, `inner_post`,
+    `is_aot`, `synthetic`, `container`); `is_aot` distinguishes
+    `[[a.b]]` from `[a.b]`, and `container` names the live `Table`
+    owning the header. Sibling `[[a]]` entries are distinguished by
+    their `Table` and `StructuralHeaderSlot` identity; there is no
+    separate ownership token or per-slot back-pointer list.
 
 ### Parser
 
 - **`_parser.py`** — hand-written recursive-descent parser,
-  TOML 1.0 + 1.1, that drives `_Scanner` and builds logical views
-  as it gathers slots in source order. The views and their ordered
-  projections stay private until the slot run is linked.
+  TOML 1.0 + 1.1, that drives `_Scanner`, validates declarations against
+  the views being built, and streams linked slots directly into the
+  document in a single pass.
 - **`_validator.py`** — semantic validator for the cross-section /
   cross-line rules that the per-line slot stream cannot express on
   its own (a key bound as a value cannot later be opened as a
   table, `[H]` cannot redefine an already-opened table, dotted
   keys cannot extend an explicitly defined table / AoT, inline-
   table local key rules). Structural checks use the views being built,
-  not a separate namespace: headers identify explicit tables, body slots
-  identify dotted declarations in headerless tables, and each new AoT
-  entry opens a fresh scope. Only a forbidden dotted prefix needs a
-  suffix lookup to preserve terminal-conflict diagnostic precedence.
-  Separate from `_typecheck.py`, which is the runtime
+  not a separate namespace: headers identify explicit tables,
+  `_dotted_kvs` identifies dotted declarations in headerless tables,
+  and each new AoT entry opens a fresh scope. Only a forbidden dotted
+  prefix needs a suffix lookup to preserve terminal-conflict diagnostic
+  precedence. Separate from `_typecheck.py`, which is the runtime
   input-validation layer for the public mutation API.
 
 ### Logical view construction & mutation
@@ -225,20 +218,19 @@ them. Read roughly in this order:
   Serialization consumes synthesized or extracted slot runs directly;
   only document construction builds logical views over them.
 - **`_layout_ops.py`** — section-side mutation primitives: insert
-  / delete / sort on the doc-stream linked list; `_bindings` and `_refs`
-  bookkeeping; KV / section / AoT-entry append; subtree rehome.
+  / delete / sort on the doc-stream linked list; `_bindings`,
+  `_body_tail`, and implicit `_dotted_kvs` bookkeeping; KV / section /
+  AoT-entry append; subtree rehome.
   Header-bearing sections and whole AoTs share `clone_headered_layout`:
   clone the whole slot run, splice once, then build beneath the destination
-  parent. `_build_cloned_views` also serves implicit-section and entry copies,
-  filing headers above the builder's root. Private section / whole-AoT moves
-  retain their views and refs rather than rebuilding them.
+  parent. `_build_cloned_views` also serves implicit-section and entry copies.
+  Private section / whole-AoT moves retain their views rather than
+  rebuilding them.
   `reposition_install` gathers the completed replacement's owned slots once,
   then restores its position when its footprint is contiguous and scope-safe.
-  Direct KV replacements use the saved body anchor on their first splice,
-  avoiding a temporary append and subsequent refiling.
+  Direct KV replacements use the saved body anchor on their first splice.
   Those slots are already in document order; supporting headers are inserted
   by their order keys, and physical adjacency alone establishes contiguity.
-  Source repairs inside that binding belong to it; repairs outside it do not.
   A caller reports destination-parent promotion through `PromotedHeader`,
   since that supporting header and its displaced trivia are outside the new
   binding's ownership. Splices do not record ambient installation state.
@@ -247,41 +239,31 @@ them. Read roughly in this order:
   local, scope-safe child anchor as section children; only genuinely empty
   AoTs materialise a placeholder.
   Copied and adopted AoT entries share body-before-descendant ordering,
-  prepared before their destination splice. Retained adopted projections
-  are refiled across that splice when the source order needs changing.
+  prepared before their destination splice.
   Positional AoT insertion and resizing slices share entry publication at
   the destination index, without a whole-array reorder. Foreign sections
   and surviving entry spacing stay put.
   Inline replacements prepare their value before entering the replacement
   context, so conversion precedes deletion.
-  Removal separates physical slot discovery (`owned_slots` plus binding
-  refs) from logical traversal. Collect every retained `_View` once,
+  Removal separates physical slot discovery (`owned_slots`) from logical
+  traversal (`_walk_views`). Collect every retained `_View` once,
   including inline descendants, and pass that list to orphan transplantation.
-  `_walk_views` yields views in iterative preorder; callers handle each
-  view before traversal descends into its children.
-  Key and AoT removal share `_detach_departing_slots` for ref cleanup and
-  reverse-order unlinking; logical deletion and orphan shape stay in
-  the callers.
-  By far the largest file. Internal hot-path conventions:
-  - **Ordered slot filing** normally goes through `record_slot`, which places a
-    slot in `_refs`, indexes exact leaf KVs in `_bindings`, and advances
-    `_body_tail` for a same-owner KV. The parser appends its private projections
-    in source order before linking assigns order keys. Single and bulk unfiling repair departing
-    tails directly. A physical change to a region of the stream is
-    wrapped in `_refile_region_refs`, which refreshes projections and
-    body anchors together. Mutation callers never invalidate tails.
+  Internal hot-path conventions:
+  - **Headed containers (`Document`, `SECTION`)** maintain `_body_tail`
+    in O(1) directly from contiguous body links (`_advance_body_tail` /
+    `_repair_body_tail_on_unlink`) and carry no `_dotted_kvs`.
+  - **Implicit containers (`IMPLICIT_SECTION`)** with outer-hosted dotted
+    keys maintain `_dotted_kvs` sorted by `Slot._order` (`None` when
+    empty or headed).
   - **Container sorting is region-local** and keeps leaf / dotted-KV
     blocks before structural section / AoT blocks so re-parsing cannot
     change ownership. `key` / `reverse` apply within those partitions.
     Group owned slots by child key in physical insertion order. Within each
     partition, mixed keys exchange positional separators only with other mixed keys.
-  - **Bulk ref removal** walks each slot's back-pointers through
-    `_scrub_owned_slots_via_backptrs`, not ancestor-wide cache scans.
-  - **`Container._body_tail`** caches the last body slot, falling back
-    to `_header` when empty; treat it as ground truth for
-    "what's the latest body slot of `c`?". `_last_body_kv` reads
-    it — every insert takes its new slot's leading trivia from
-    there rather than searching `_refs` for the last body KV.
+  - **Subtree tail lookup (`_parent_subtree_tail`)** reads
+    `Container._tail_header` in O(1), kept exact on insert in O(depth),
+    repaired in O(1) on adjacent removal, and marked stale for one-time
+    lazy recomputation on scattered removal or reorder.
 - **`_inline_ops.py`** — inline-table mutation primitives. Inline
   tables are decoupled from the doc-stream linked list: a top-
   level inline table is one `KVSlot` whose `value` is an
@@ -349,23 +331,21 @@ them. Read roughly in this order:
 ### Logical views
 
 - **`_container.py`** — `Container` (the abstract base, a `dict`
-  subclass), `Document`, and `Table`. Holds `_refs`, `_bindings`,
-  `_path`, `_host`, `_layout_root`, `_owner_aot_entry`,
-  `_body_tail`, `_value`, `_header`, `_inline`. Exposes
-  `_wire(layout_root=, parent=, path=, owner=)` — every container
-  construction site goes through it for the four common attachment
-  fields; flavour-specific bits (`_inline`, `_value`, `_header`,
-  `_body_tail`) stay explicit at the call site so the table's kind
-  is visible. `_doc_newline` is the canonical "newline of the
-  owning document, or `\n` if detached" accessor — prefer it over
+  subclass), `Document`, and `Table`. Holds `_bindings`, `_dotted_kvs`,
+  `_path`, `_host`, `_layout_root`, `_body_tail`, `_tail_header`,
+  `_value`, `_header`, `_inline`. Exposes `_wire(layout_root=, parent=, path=)` — every
+  container construction site goes through it for the three common
+  attachment fields; flavour-specific bits (`_inline`, `_value`,
+  `_header`, `_body_tail`) stay explicit at the call site so the
+  table's kind is visible. `_doc_newline` is the canonical "newline of
+  the owning document, or `\n` if detached" accessor — prefer it over
   reaching into `_layout_root._newline`. Public `Mapping` /
   `MutableMapping` API; mutation is delegated to `_layout_ops` /
   `_inline_ops` (which in turn delegates to `_comma_ops` for
   inline-value structural fix-ups).
 - **`_array.py`** — `Array(list)` (inline arrays) and
-  `AoT(list[Table])` (array-of-tables) views, plus the `AoTEntry`
-  glue that connects an entry's slots to its Table view. Inline-
-  array structural mutation is forwarded to `_comma_ops`.
+  `AoT(list[Table])` (array-of-tables) views. Inline-array structural
+  mutation is forwarded to `_comma_ops`.
 - **`_comment_text.py`** — the comment *text format*: encode / decode
   (`_encode_comment`, `_decode_comment`), user-input validation
   (`_validate_comment_str`, `_validate_comment_seq`), and the leading
@@ -433,8 +413,8 @@ wrong.
   Source protection can therefore capture a materialized subtree's root once;
   plain wrappers and rootless factories are still walked for borrowed views.
   Detached whole AoTs move through the same header-bearing block installer
-  as sections, retaining entry hosts and ownership tokens without creating
-  intermediate private documents.
+  as sections, retaining entry hosts without creating intermediate private
+  documents.
 - **Comma-value boundaries** live in exactly one predecessor record (or
   in `opening` at the head). Its `before`,
   `after`, and `following` channels retain the raw comma location. EOL
@@ -450,10 +430,10 @@ wrong.
   seam completely, then restore it once. Keep reorder linear; do not
   mutate then recapture or deep-copy every trivia channel.
 - **Slot-stream linked list** is the single source of physical
-  ordering. `stitch_run` is the one place a slot joins it: every
-  splice goes through there (via `_link_run_between`, which adds the
-  document's own head and tail), updating `_prev` / `_next` and
-  stamping order keys. Never rebuild the list.
+  ordering. Post-parse splices go through `stitch_run` (via
+  `_link_run_between`, which updates the document's head and tail),
+  updating `_prev` / `_next` and stamping order keys; the parser
+  streams initial slots directly in source order. Never rebuild the list.
 - **`Slot._order` is a doc-stream order key**, strictly increasing
   along `_next`, so "which slot comes first?" is a comparison rather
   than a walk. Keys are laid out with gaps, a whole run at a time,
@@ -465,33 +445,21 @@ wrong.
   formatting changes only separators. Bare keys may share the parts/path
   tuple, but no behavior depends on that identity.
 - **`Container._bindings[k]`** names only the exact leaf KV for `k`,
-  including inline values and empty-AoT placeholders. Structural binding
-  projections are derived by `binding_refs` from child `_refs`, filtered
-  by actual parent back-pointers; they are not ordered. `_refs` stays sorted
-  by `Slot._order`: file slots through `record_slot`, and make physical
-  changes inside `_refile_region_refs`, which re-files the region's
-  contiguous run in each container.
-- **`Container._body_tail`** is the last same-owner KV in `_refs`, or
-  `_header` when the body is empty. Ref filing, unfiling and region
-  refiling maintain it centrally; no ancestor invalidation is needed.
-  `_recompute_body_tail` is the only reverse walk of `_refs`, invoked
-  by ref maintenance after a body-affecting removal or reorder.
-  Owner transfers change matching slot and container tokens together,
-  preserving body membership, while nested AoT owners stay distinct.
-  Filing an own header preserves an existing KV tail, so adoption needs
-  no special repair. A container with a header always has a body anchor.
-- **`Slot.owner_aot_entry`** lives on the base `Slot`, not on the
-  subclasses. Use direct attribute access — never `getattr(slot,
-  "owner_aot_entry", None)`.
-- **`Slot._containers`** is the back-pointer list of containers that
-  index a slot. Bounded by path depth + 1. Maintained by `record_slot`
-  and `unfile_slot`. Compare containers by **identity**, never dict
-  equality. AoT removal uses it to scrub memberships in O(depth) per
-  slot instead of O(siblings) per container — don't bypass it
-  with ad-hoc walks of ancestor `_refs`.
-- **AoT entry membership and order live only in the linked stream.**
-  `AoTEntry` distinguishes siblings at the same path. Read the header from
-  the entry table; `owned_slots` derives its ordered subtree from the stream.
+  including inline values and empty-AoT placeholders. Structural headers
+  are discovered from the logical tree via `_iter_subtree_headers` and
+  `owned_slots`. Headed containers (`Document` and `SECTION`) never
+  carry `_dotted_kvs`; only `IMPLICIT_SECTION` tables with outer-hosted
+  dotted keys populate `_dotted_kvs` (sorted by `Slot._order`, `None`
+  when empty).
+- **`Container._body_tail`** on a headed container is the last KV in
+  its contiguous direct body, or `_header` when empty (`None` on an
+  empty `Document` or non-host implicit table). Because a headed
+  section's body is contiguous in the flat stream, unlinking `_body_tail`
+  repairs it in O(1) via `slot._prev` (`_repair_body_tail_on_unlink`).
+- **AoT entry membership and order live in the `AoT` list and the
+  linked stream.** Sibling entries at the same path are distinguished
+  by their `Table` and `StructuralHeaderSlot` identity; `owned_slots`
+  walks only `entry`'s logical subtree and never sees sibling entries.
 - **Container shape** is named explicitly by the `_Kind` enum in
   `_kind.py` and surfaced as `Container._kind`. The six kinds —
   `DOCUMENT`, `SECTION`, `IMPLICIT_SECTION`, `INLINE_ROOT`,
@@ -665,10 +633,12 @@ of any public API.
 - Reaching into `_slots` / the doc-stream linked list from
   user-facing code instead of going through `_layout_ops` /
   `_inline_ops`.
-- Adding per-membership records or storing a slot's local key —
-  the slot and its indexing container already determine that key.
-- Searching `c._refs` for a body anchor instead of reading the
-  `_body_tail` cache through `_last_body_kv`.
+- Adding per-membership records, back-pointer lists on slots, or
+  storing a slot's local key — the slot and its container already
+  determine that key.
+- Scanning the slot stream for a body anchor instead of reading
+  `_body_tail` through `_last_body_kv` (or `_dotted_kvs[-1]` on an
+  implicit table).
 - "Fixing" formatting differences in the writer's output without
   adding a round-trip test that proves it.
 - Touching `vendor/` (it is third-party, vendored verbatim).

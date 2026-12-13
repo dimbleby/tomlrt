@@ -43,15 +43,14 @@ from tomlrt._errors import TOMLError
 from tomlrt._kind import _Kind
 from tomlrt._layout_ops import (
     _retarget_separator,
-    _spells_own_key,
     clone_aot_entry_layout,
     clone_graft_slots,
     extract_subtree_slots,
+    has_owned_headers,
     split_subtree_slots,
 )
 from tomlrt._scalar import coerce_scalar, is_scalar
 from tomlrt._slots import (
-    AoTEntry,
     KVSlot,
     ensure_terminator,
     stitch_run,
@@ -92,13 +91,8 @@ def _graft_regions(v: object) -> tuple[bool, bool] | None:
         return None
     if not isinstance(v, Container) or v._kind is not _Kind.IMPLICIT_SECTION:  # noqa: SLF001
         return False, True
-    depth = len(v._path)  # noqa: SLF001
-    body = blocks = False
-    for slot in v._refs:  # noqa: SLF001
-        if _spells_own_key(slot, depth):
-            body = True
-        else:
-            blocks = True
+    body = bool(v._dotted_kvs)  # noqa: SLF001
+    blocks = has_owned_headers(v)
     assert body or blocks, "an implicit section is spelled by its own slots"
     return body, blocks
 
@@ -180,15 +174,13 @@ class _Plan:
         "grafts",
         "in_order",
         "keys",
-        "owner",
         "path",
         "structural",
         "values",
     )
 
-    def __init__(self, path: tuple[str, ...], owner: AoTEntry | None) -> None:
+    def __init__(self, path: tuple[str, ...]) -> None:
         self.path = path
-        self.owner = owner
         self.values: list[KVSlot | _Graft] = []
         self.structural: list[_Plan | _AoTPlan | _Graft] = []
         self.grafts: list[_Graft] = []
@@ -246,14 +238,13 @@ def _plan(
     nl: str,
     scalar_memo: dict[int, object] | None,
     path: tuple[str, ...],
-    owner: AoTEntry | None,
 ) -> _Plan:
     """Check and classify ``mapping``, keeping its own order.
 
     Anything TOML cannot hold raises the error the caller should see;
     a view holding source layout is set aside for `_emit`.
     """
-    plan = _Plan(path, owner)
+    plan = _Plan(path)
     for raw_key, raw in _mapping_items(mapping):
         key = _validate_key(raw_key)
         plan.keys.append(key)
@@ -275,7 +266,7 @@ def _plan(
                 entry_plans: list[_Plan | Container] = [
                     entry
                     if _is_section(entry) and entry._layout_root is not None  # noqa: SLF001
-                    else _plan(entry, nl, scalar_memo, entry_path, AoTEntry())
+                    else _plan(entry, nl, scalar_memo, entry_path)
                     for entry in entries
                 ]
                 plan.any_grafts |= any(
@@ -290,13 +281,13 @@ def _plan(
                 plan.add_graft(key, raw, regions)
             else:
                 assert isinstance(raw, Mapping)
-                child = _plan(raw, nl, scalar_memo, (*path, key), owner)
+                child = _plan(raw, nl, scalar_memo, (*path, key))
                 plan.any_grafts |= child.any_grafts
                 plan.structural.append(child)
             continue
         else:
             value = _inline_value(raw, nl, scalar_memo, key=key)
-        plan.add_value(KVSlot("", owner, nl, path, (), (), (key,), " ", " ", value))
+        plan.add_value(KVSlot("", nl, path, (), (), (key,), " ", " ", value))
     return plan
 
 
@@ -391,12 +382,12 @@ def _emit(
     header: bool,
 ) -> None:
     """Write ``plan``'s slots, in document order, onto ``out``."""
-    path, owner = plan.path, plan.owner
+    path = plan.path
     if header and plan.needs_header:
-        out.append(synthetic_header(path, "" if not out else nl, nl, owner))
+        out.append(synthetic_header(path, "" if not out else nl, nl))
 
     for graft in plan.grafts:
-        graft.body, graft.blocks = _graft_segments(graft, path, owner, nl)
+        graft.body, graft.blocks = _graft_segments(graft, path, nl)
 
     for value in plan.values:
         if isinstance(value, _Graft):
@@ -418,21 +409,12 @@ def _emit(
             continue
         sub = node.path
         for entry in node.entries:
-            entry_owner: AoTEntry | None
             entry_header = None
             body = None
             if isinstance(entry, Container):
-                entry_owner = AoTEntry()
-                entry_header, body = clone_aot_entry_layout(
-                    entry, path=sub, owner=entry_owner, nl=nl
-                )
-            else:
-                entry_owner = entry.owner
-                assert entry_owner is not None
+                entry_header, body = clone_aot_entry_layout(entry, path=sub, nl=nl)
             if entry_header is None:
-                entry_header = synthetic_header(
-                    sub, "", nl, entry_owner, opens_entry=True
-                )
+                entry_header = synthetic_header(sub, "", nl, opens_entry=True)
             _retarget_separator(entry_header, "" if not out else nl)
             out.append(entry_header)
             if body is None:
@@ -443,7 +425,7 @@ def _emit(
 
 
 def _graft_segments(
-    node: _Graft, path: tuple[str, ...], owner: AoTEntry | None, nl: str
+    node: _Graft, path: tuple[str, ...], nl: str
 ) -> tuple[list[Slot], list[Slot]]:
     """``node``'s block, cloned under its key and split into its regions.
 
@@ -452,12 +434,10 @@ def _graft_segments(
     """
     view = node.source
     target = (*path, node.key)
-    cloned = clone_graft_slots(
-        view, target_path=target, host_path=path, owner=owner, nl=nl
-    )
+    cloned = clone_graft_slots(view, target_path=target, host_path=path, nl=nl)
     body, blocks = split_subtree_slots(cloned, len(target))
     if isinstance(view, Document):
-        blocks.insert(0, synthetic_header(target, "", nl, owner))
+        blocks.insert(0, synthetic_header(target, "", nl))
     assert (bool(body), bool(blocks)) == _graft_regions(view), (
         "cloned regions disagree with the ones the plan filed the key under"
     )
@@ -508,7 +488,7 @@ def _slot_run(
     Callers can link the slots into a document or render them directly.
     """
     _require_mapping(data, label="Document data argument")
-    plan = _plan(data, nl, scalar_memo, (), None)
+    plan = _plan(data, nl, scalar_memo, ())
     slots: list[Slot] = []
     _emit(plan, slots, nl, header=False)
     if plan.any_grafts:

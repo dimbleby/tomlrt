@@ -12,7 +12,6 @@ if TYPE_CHECKING:
     from typing import Protocol
 
     from tomlrt._errors import TOMLParseError
-    from tomlrt._slots import AoTEntry
 
     class ErrorBuilder(Protocol):
         """Build a parse error at a known source offset."""
@@ -23,9 +22,9 @@ if TYPE_CHECKING:
 def check_header(
     current: object,
     path: tuple[str, ...],
-    entry: AoTEntry | None,
-    error: ErrorBuilder,
     *,
+    is_aot: bool,
+    error: ErrorBuilder,
     at: int,
 ) -> None:
     if isinstance(current, AoT):
@@ -35,16 +34,16 @@ def check_header(
     elif current._header is not None:  # noqa: SLF001
         joined = ".".join(path)
         msg = (
-            f"redefinition of table {joined!r}"
-            if entry is None
-            else f"cannot redefine table {joined!r} as an array-of-tables"
+            f"cannot redefine table {joined!r} as an array-of-tables"
+            if is_aot
+            else f"redefinition of table {joined!r}"
         )
-    # During parsing a headerless table can acquire body slots only
+    # During parsing a headerless table can acquire dotted KVs only
     # through a dotted declaration, which seals it against its own header.
-    elif current._body_tail is not None:  # noqa: SLF001
+    elif current._dotted_kvs:  # noqa: SLF001
         joined = ".".join(path)
         msg = f"cannot define {joined!r} as a table: already created via dotted keys"
-    elif entry is not None:
+    elif is_aot:
         msg = (
             f"cannot define {'.'.join(path)!r} as an array-of-tables: "
             "already used as an implicit table"

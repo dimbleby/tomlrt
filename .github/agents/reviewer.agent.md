@@ -43,12 +43,11 @@ or readable code. The goal is the cleanest design, not merely the smallest diff.
      inline forms, arrays and inline tables where they share comma machinery,
      or attached and detached views where relevant.
 4. Check architectural invariants:
-   - The linked slot stream remains the source of physical order; splices use
-     the established layout operations.
-   - `_refs`, `_index`, `_body_tail`, order keys, slot back-pointers, AoT
-     ownership, and view attachment state remain synchronized.
-   - `slot_local_key(slot, container)` remains derived; slot back-pointers
-     compare containers by identity, not dict equality.
+   - The linked slot stream remains the source of physical order; post-parse
+     splices use the established layout operations.
+   - `_bindings`, `_dotted_kvs`, `_body_tail`, `_tail_header`, header
+     `container` links, order keys, AoT entry identity, and view attachment
+     state remain synchronized.
    - Comma-value boundary ownership is handled by `Boundary` and shared comma
      operations, not duplicated in flavour-specific code.
    - Input validation remains at public boundaries without repeated internal

@@ -130,7 +130,7 @@ class Array(_View, list[Any]):
             self._validate_item(item)
         indent_text = _prepare_indent(indent) if multiline else ""
         if items_list:
-            _container._fill_inline_array(self, items_list, None, None)  # noqa: SLF001
+            _container._fill_inline_array(self, items_list, None)  # noqa: SLF001
         if not multiline:
             return
         set_comma_value_multiline(
