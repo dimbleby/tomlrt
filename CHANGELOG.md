@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Replacing a key-value line with a section now keeps its comments.
+  Comments on the new section take precedence, as they do when replacing
+  an entry in an array of tables.
+
 ## [2.3.5] - 2026-12-04
 
 ### Fixed

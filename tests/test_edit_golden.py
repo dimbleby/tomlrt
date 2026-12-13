@@ -4179,6 +4179,27 @@ def test_promote_array_moves_trailing_comment_with_no_preceding_whitespace() -> 
     assert tomlrt.dumps(doc) == "[[servers]]\na = 1# tail\n"
 
 
+def test_promote_inline_preserves_separator_after_leading_comment() -> None:
+    doc = tomlrt.loads(
+        td("""
+        before=1
+        # note
+
+        x={ y = 2 }
+        """)
+    )
+
+    doc.promote_inline("x")
+
+    assert tomlrt.dumps(doc) == td("""
+        before=1
+        # note
+
+        [x]
+        y = 2
+        """)
+
+
 def test_aot_insert_at_zero_separates_from_following_entry() -> None:
     """``AoT.insert(0, ...)`` separates the new ``[[..]]`` from both the
     preceding content and the following existing entry, defaulting to
@@ -4212,6 +4233,129 @@ def test_aot_insert_at_zero_separates_from_following_entry() -> None:
         [[a]]
         x = 2
         """)
+
+
+def test_replace_kv_with_section_keeps_comments_when_header_must_move() -> None:
+    doc = tomlrt.loads(
+        td("""
+        # previous above
+        x = 1  # previous
+        y = 2
+        """)
+    )
+
+    doc["x"] = tomlrt.Table.section({"k": 3})
+
+    assert tomlrt.dumps(doc) == td("""
+        y = 2
+
+        # previous above
+        [x]  # previous
+        k = 3
+        """)
+
+
+def test_replace_section_overlays_only_present_comment_channels() -> None:
+    doc = tomlrt.loads("# previous above\r\n[x]  # previous\r\nold = 1\r\n")
+    source = tomlrt.loads("# incoming above\n[source]\nk = 3\n")
+
+    doc["x"] = source.table("source")
+
+    assert tomlrt.dumps(doc) == "# incoming above\r\n[x]  # previous\r\nk = 3\r\n"
+
+
+def test_replace_aot_entry_preserves_header_spelling_and_comment_fallback() -> None:
+    doc = tomlrt.loads("# previous above\r\n[[ x ]]  # previous\r\nold = 1\r\n")
+    source = tomlrt.loads("[source] # incoming\nk = 3\n")
+
+    doc.aot("x")[0] = source.table("source")
+
+    assert tomlrt.dumps(doc) == "# previous above\r\n[[ x ]] # incoming\r\nk = 3\r\n"
+
+
+@pytest.mark.parametrize("header", ["[x]", "[[x]]"], ids=["section", "aot-entry"])
+def test_replace_head_keeps_blank_separated_comments_out_of_preamble(
+    header: str,
+) -> None:
+    doc = tomlrt.loads(f"{header}\nold = 1\n")
+    source = tomlrt.loads(
+        td("""
+        anchor = 1
+
+        # first
+
+        # second
+        [source]
+        k = 3
+        """)
+    ).table("source")
+
+    if header == "[x]":
+        doc["x"] = source
+    else:
+        doc.aot("x")[0] = source
+
+    rendered = tomlrt.dumps(doc)
+    assert rendered == f"\n# first\n\n# second\n{header}\nk = 3\n"
+    assert tomlrt.loads(rendered).preamble == ()
+
+
+def test_replace_section_does_not_copy_sibling_comment_to_promoted_parent() -> None:
+    doc = tomlrt.loads(
+        td("""
+        # keep with a
+        [p.a]
+        k=1
+
+        [p.b]
+        k=2
+        """)
+    )
+    doc.table("p")["b"] = 3
+    assert tomlrt.dumps(doc) == td("""
+        # keep with a
+        [p.a]
+        k=1
+
+        [p]
+        b = 3
+        """)
+
+
+def test_replace_implicit_section_does_not_inherit_descendant_comments() -> None:
+    doc = tomlrt.loads("# child above\n[x.child]  # child\nold = 1\n")
+
+    doc["x"] = tomlrt.Table.section({"k": 3})
+
+    assert tomlrt.dumps(doc) == "[x]\nk = 3\n"
+
+
+def test_replace_section_with_inline_value_keeps_declaration_comments() -> None:
+    doc = tomlrt.loads("# section above\n[x]  # section\nold = 1\n")
+    source = tomlrt.loads("source = [\n    3,  # item\n]  # source key\n")
+
+    doc["x"] = source.array("source")
+
+    assert tomlrt.dumps(doc) == "# section above\nx = [\n    3,  # item\n]  # section\n"
+
+
+def test_replace_populated_aot_does_not_inherit_first_entry_comments() -> None:
+    doc = tomlrt.loads("# entry above\n[[x]]  # entry\nold = 1\n")
+
+    doc["x"] = tomlrt.Table.section({"k": 3})
+
+    assert tomlrt.dumps(doc) == "[x]\nk = 3\n"
+
+
+def test_replace_with_empty_aot_keeps_key_comments_not_source_key_comments() -> None:
+    doc = tomlrt.loads("# document preamble\n\n# key above\n[x] # key\nold = 1\n")
+    doc["x"] = tomlrt.AoT()
+
+    other = tomlrt.loads("# other key above\n[y] # other key\nold = 2\n")
+    other["y"] = doc.aot("x")
+
+    assert tomlrt.dumps(doc) == "# document preamble\n\n# key above\nx = [] # key\n"
+    assert tomlrt.dumps(other) == "# other key above\ny = [] # other key\n"
 
 
 def test_replace_section_preserves_leading_comments() -> None:
@@ -4261,12 +4405,10 @@ def test_replace_section_preserves_leading_comments() -> None:
         """)
 
 
-def test_replace_aot_preserves_leading_comments() -> None:
-    """Same shape for ``doc[k] = AoT([...])`` over an existing AoT."""
+def test_replace_whole_aot_keeps_only_incoming_entry_comments() -> None:
     src = td("""
-        # top
-        # block
-        [[a]]
+        # old first entry
+        [[a]]  # old
         n=1
         [[a]]
         n=2
@@ -4274,23 +4416,31 @@ def test_replace_aot_preserves_leading_comments() -> None:
         x=1
         """)
     doc = tomlrt.loads(src)
-    doc["a"] = tomlrt.AoT([{"n": 9}])
+    source = tomlrt.loads(
+        td("""
+        [[source]]
+        n = 9
+        # incoming above
+        [[source]]  # incoming
+        n = 10
+        """)
+    )
+    doc["a"] = source.aot("source")
     assert tomlrt.dumps(doc) == td("""
-        # top
-        # block
         [[a]]
         n = 9
+        # incoming above
+        [[a]]  # incoming
+        n = 10
         [b]
         x=1
         """)
 
 
-def test_replace_section_with_aot_preserves_leading_comments() -> None:
-    """Cross-flavour replacement still preserves the prior header's
-    leading: the slot is the same, only the body changes shape."""
+def test_replace_section_with_aot_does_not_give_comments_to_first_entry() -> None:
     src = td("""
         # block
-        [a]
+        [a]  # section
         x=1
         [b]
         y=2
@@ -4298,7 +4448,6 @@ def test_replace_section_with_aot_preserves_leading_comments() -> None:
     doc = tomlrt.loads(src)
     doc["a"] = tomlrt.AoT([{"n": 1}])
     assert tomlrt.dumps(doc) == td("""
-        # block
         [[a]]
         n = 1
         [b]

@@ -31,6 +31,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from tomlrt import _array, _container
+from tomlrt._comment_text import _split_preamble
 from tomlrt._kind import _Kind
 from tomlrt._list_ops import delete_runs, index_runs, replace_range, replacement_indices
 from tomlrt._scalar import SCALAR_TYPES
@@ -45,6 +46,7 @@ from tomlrt._slots import (
 )
 from tomlrt._trivia import (
     leading_has_blank_line,
+    retarget_newlines,
     separator_end,
     split_line,
     strip_trailing_ws,
@@ -155,23 +157,26 @@ def reposition_install(parent: Container, key: str) -> Generator[Replacement]:
     it sits immediately after the slot that legitimately precedes it:
     the relocated block tail for the original successor, or the original
     predecessor for a sibling temporarily displaced by synthetic header
-    insertion. The expected predecessor is unique, so a slot that is
-    both successor and displaced sibling is restored at most once.
+    insertion.
 
     A header-less new binding (scalar / synth-inline) is left where
     ``_insert_new`` placed it when the captured anchor lies outside
     ``parent``'s body region — moving it there would silently
-    re-parent it. A new binding that brings its own header carries its
-    scope with it and is always safe to reposition.
+    re-parent it. A header-bearing binding carries its own scope, but
+    must not move ahead of an unrelated KV that its header would capture.
+    Declaration comments follow the replacement even when it cannot move.
 
     Precondition: ``key`` is currently bound under ``parent``.
     """
-    old_primary = _binding_primary_slot(parent, key)
-    saved_anchor_prev, successor_slot = _binding_run_neighbours(
-        old_primary,
-        (*parent._path, key),  # noqa: SLF001
+    path = (*parent._path, key)  # noqa: SLF001
+    old_declaration = _binding_declaration(parent, key)
+    old_primary = old_declaration or min(
+        binding_refs(parent, key),
+        key=lambda s: (_slot_binding_root(s) != path, s._order),  # noqa: SLF001
     )
+    saved_anchor_prev, successor_slot = _binding_run_neighbours(old_primary, path)
     saved_leading = old_primary.leading
+    previous_comments = _declaration_comments(old_declaration)
     successor_leading = successor_slot.leading if successor_slot is not None else None
     # The header-less safety check reads the doc-stream around the
     # captured anchor, so evaluate it before ``del`` perturbs the
@@ -183,46 +188,40 @@ def reposition_install(parent: Container, key: str) -> Generator[Replacement]:
     # — replacing ``a.b.c = 1`` with a scalar yields ``a.b = "str"``, not
     # a new ``[a]`` header.
     old_is_kv = isinstance(old_primary, KVSlot)
-    delete_key(parent, key)
     doc = parent._attached_doc  # noqa: SLF001
+    old_head = doc._head  # noqa: SLF001
+    delete_key(parent, key)
     replacement = Replacement(saved_anchor_prev, dotted=old_is_kv, in_body=in_body)
     yield replacement
-    # Header demotion during reinstall can invalidate the saved anchor.
-    if saved_anchor_prev is not None and not _slot_is_linked(saved_anchor_prev, doc):
-        return
-    new_slots = _binding_slots(parent, key)
-    promotion = replacement.promotion
-    if promotion is not None and _slot_is_linked(promotion.header, doc):
-        header = promotion.header
-        new_slots.insert(_ordered_index(new_slots, header._order), header)  # noqa: SLF001
-    installed = _installed_span(new_slots)
-    if installed is None:
-        return
-    if not _anchor_accepts_install(
-        installed, saved_anchor_prev, in_parent_body=in_body, doc=doc
-    ):
-        return
-    _move_slots_to_anchor(
-        parent, installed, saved_anchor_prev, saved_leading, from_kv=old_is_kv
-    )
-    # Restore each perturbed neighbour's pre-op leading iff the move left
-    # it directly after the predecessor that makes that leading correct.
-    restores: list[tuple[Slot, str, Slot | None]] = []
-    if promotion is not None and promotion.displaced is not None:
-        restores.append(promotion.displaced)
-    if successor_slot is not None and successor_leading is not None:
-        restores.append((successor_slot, successor_leading, installed[-1]))
-    for slot, original, expected_pred in restores:
-        if slot._prev is expected_pred:  # noqa: SLF001
-            slot.leading = original
+    if run := _relocatable_run(parent, key, replacement):
+        _move_slots_to_anchor(
+            parent, run, saved_anchor_prev, saved_leading, from_kv=old_is_kv
+        )
+        # Restore neighbours only if the move left them at the expected seam.
+        promotion = replacement.promotion
+        if promotion is not None and promotion.displaced is not None:
+            slot, original, expected_pred = promotion.displaced
+            if slot._prev is expected_pred:  # noqa: SLF001
+                slot.leading = original
+        if successor_slot is not None and successor_slot._prev is run[-1]:  # noqa: SLF001
+            assert successor_leading is not None
+            successor_slot.leading = successor_leading
+    if any(previous_comments):
+        declaration = _binding_declaration(parent, key)
+        if declaration is not None:
+            _merge_comments(
+                declaration, _declaration_comments(declaration), previous_comments
+            )
+    _keep_new_head_comments_attached(doc, old_head)
 
 
-def _binding_slots(parent: Container, key: str) -> list[Slot]:
-    """Gather the completed binding's linked slots in document order."""
+def _binding_declaration(parent: Container, key: str) -> Slot | None:
+    """Find the declaration for the binding itself, not its first descendant."""
+    direct = parent._bindings.get(key)  # noqa: SLF001
+    if direct is not None:
+        return direct
     value = dict.__getitem__(parent, key)
-    if _container._is_section(value) or isinstance(value, _array.AoT):  # noqa: SLF001
-        return owned_slots(value)
-    return [parent._bindings[key]]  # noqa: SLF001
+    return value._header if _container._is_section(value) else None  # noqa: SLF001
 
 
 def binding_refs(parent: Container, key: str) -> Iterator[Slot]:
@@ -248,47 +247,47 @@ def binding_refs(parent: Container, key: str) -> Iterator[Slot]:
                 break
 
 
-def _installed_span(slots: list[Slot]) -> list[Slot] | None:
-    """Return the ordered footprint if its linked slots form one physical run.
+def _relocatable_run(
+    parent: Container, key: str, replacement: Replacement
+) -> list[Slot] | None:
+    """Gather the completed binding if moving it would preserve TOML scope.
 
-    Ownership supplies order and membership. Foreign slots between the
-    binding's runs must not travel with it, so scattered bindings stay put.
+    The saved anchor can disappear through header demotion. Even if it
+    survives, foreign slots between the binding's runs must not travel
+    with it, so scattered bindings stay put. A promoted parent header is
+    outside the binding's ownership but belongs to the physical move.
     """
-    assert slots, "a successful install must emit slots"
+    doc = parent._attached_doc  # noqa: SLF001
+    anchor = replacement.anchor
+    if anchor is not None and not _slot_is_linked(anchor, doc):
+        return None
+    value = dict.__getitem__(parent, key)
+    if _container._is_section(value) or isinstance(value, _array.AoT):  # noqa: SLF001
+        slots = owned_slots(value)
+    else:
+        slots = [parent._bindings[key]]  # noqa: SLF001
+    promotion = replacement.promotion
+    if promotion is not None and _slot_is_linked(promotion.header, doc):
+        header = promotion.header
+        slots.insert(_ordered_index(slots, header._order), header)  # noqa: SLF001
     for prev, slot in itertools.pairwise(slots):
         if prev._next is not slot:  # noqa: SLF001
             return None
-    return slots
-
-
-def _anchor_accepts_install(
-    slots: list[Slot],
-    anchor: Slot | None,
-    *,
-    in_parent_body: bool,
-    doc: Document,
-) -> bool:
-    """Return whether ``slots`` may be moved to sit after ``anchor``.
-
-    ``slots`` is the nonempty, ordered, contiguous run verified by
-    `_installed_span`.
-
-    False if the move would change the block's TOML scope.
-    """
     if not any(isinstance(s, StructuralHeaderSlot) for s in slots):
-        return in_parent_body
+        return slots if replacement.in_body else None
 
     first = slots[0]
     successor = anchor._next if anchor is not None else doc._head  # noqa: SLF001
     if successor is first:
         successor = slots[-1]._next  # noqa: SLF001
     if isinstance(successor, KVSlot):
-        return False
-
-    return not (
+        return None
+    if (
         isinstance(first, KVSlot)
         and _effective_header_path_before(anchor) != first.host_path
-    )
+    ):
+        return None
+    return slots
 
 
 def _anchor_in_parent_direct_body(parent: Container, anchor_prev: Slot | None) -> bool:
@@ -731,12 +730,10 @@ def _replace_primary_in_place(
 
     The caller is materialising a replacement for an about-to-be-deleted
     binding whose doc-stream-first slot is ``primary``. ``new_slot``
-    takes ``primary``'s position — copying its leading and sharing its
-    eol — and is inserted *before* it, so the later unlink of ``primary``
-    leaves ``new_slot`` exactly where it was. Being in place before the
-    unlink also preserves head-occupancy for free: if ``primary`` was
-    the doc head, ``new_slot`` becomes the head and the unlink never
-    strips the following separator.
+    takes ``primary``'s position and trivia. It is inserted *before* it, so
+    unlinking ``primary`` leaves ``new_slot`` exactly where it was. If
+    ``primary`` was the doc head, ``new_slot`` becomes the head and the
+    unlink never strips the following separator.
     """
     new_slot.leading = primary.leading
     new_slot.eol = primary.eol
@@ -1271,7 +1268,7 @@ def _synthesise_header_then_insert_kv(
     """Promote a purely-implicit container ``c`` to an explicit section.
 
     When ``c`` has a descendant, inserts ``[c._path]`` immediately before
-    it and transfers the existing seam to the header. Otherwise appends the
+    it and transfers only its positional separator to the header. Otherwise appends the
     new block inside the owning AoT entry or at document tail; structural
     replacement moves it to the caller's saved anchor afterward.
 
@@ -1283,13 +1280,13 @@ def _synthesise_header_then_insert_kv(
     displaced: tuple[Slot, str, Slot | None] | None = None
 
     if anchor_slot is not None:
-        adopted_leading = anchor_slot.leading
-        original_pred = anchor_slot._prev  # noqa: SLF001
-        new_descendant_leading = _build_section_leading(doc)
-        header_slot = _new_owned_section_header(c, leading=adopted_leading, doc=doc)
+        leading = anchor_slot.leading
+        displaced = (anchor_slot, leading, anchor_slot._prev)  # noqa: SLF001
+        header_slot = _new_owned_section_header(
+            c, leading=leading[: separator_end(leading)], doc=doc
+        )
         insert_before(anchor_slot, header_slot, doc)
-        displaced = (anchor_slot, anchor_slot.leading, original_pred)
-        anchor_slot.leading = new_descendant_leading
+        _retarget_separator(anchor_slot, _build_section_leading(doc))
     else:
         host_tail = _nearest_header_host_tail(c)
         header_slot = _new_owned_section_header(
@@ -1540,23 +1537,64 @@ def _retarget_separator(slot: Slot, new_separator: str) -> None:
     slot.leading = new_separator + slot.leading[separator_end(slot.leading) :]
 
 
-def restore_captured_leading(slot: Slot, saved: str, *, from_kv: bool) -> None:
-    """Reapply the leading trivia captured from the binding ``slot`` replaces.
+def _leading_comment_block(leading: str) -> str:
+    return strip_trailing_ws(leading[separator_end(leading) :])
 
-    Applied verbatim, except that a header replacing a KV (``from_kv``)
-    that has a line above it also keeps the separator the install path
-    gave it: the captured leading is a body line's, and alone would glue
-    the header to whatever precedes it.
 
-    ``slot`` must already sit at its final doc-stream position.
+def _with_leading_comment_block(leading: str, block: str) -> str:
+    separator = separator_end(leading)
+    return leading[:separator] + block + trailing_ws(leading)
+
+
+def _declaration_comments(
+    slot: Slot | None, *, nl: str | None = None
+) -> tuple[str, str]:
+    if slot is None or ("#" not in slot.leading and "#" not in slot.eol):
+        return "", ""
+    leading = _leading_comment_block(slot.leading)
+    if leading and nl is not None:
+        leading = retarget_newlines(leading, nl)
+    eol = slot.eol.rstrip("\r\n") if "#" in slot.eol else ""
+    return leading, eol
+
+
+def _merge_comments(
+    slot: Slot, incoming: tuple[str, str], previous: tuple[str, str]
+) -> None:
+    """Prefer incoming comments in each channel, retaining the destination frame."""
+    leading, eol = incoming[0] or previous[0], incoming[1] or previous[1]
+    if leading:
+        slot.leading = _with_leading_comment_block(slot.leading, leading)
+    if eol:
+        slot.eol = eol + split_line(slot.eol)[2]
+    if (leading or eol) and isinstance(slot, StructuralHeaderSlot):
+        slot.synthetic = False
+
+
+def _keep_new_head_comments_attached(doc: Document, old_head: Slot | None) -> None:
+    """Keep a transplanted block from being parsed as the file preamble."""
+    head = doc._head  # noqa: SLF001
+    if (
+        head is not None
+        and head is not old_head
+        and not doc._preamble  # noqa: SLF001
+        and "#" in head.leading
+        and _split_preamble(head.leading)[0]
+    ):
+        head.leading = doc._newline + head.leading  # noqa: SLF001
+
+
+def restore_promoted_leading(header: StructuralHeaderSlot, saved: str) -> None:
+    """Reapply the leading trivia of the KV that became this section or AoT.
+
+    Keep it verbatim unless it would glue the new header to the line above:
+    in that case retain the installation's separator as well. This depends on
+    the header's final position, and is distinct from merging two declarations'
+    comment blocks on overwrite.
     """
-    separates_above = (
-        from_kv
-        and isinstance(slot, StructuralHeaderSlot)
-        and slot._prev is not None  # noqa: SLF001
-        and not leading_has_blank_line(saved)
-    )
-    slot.leading = (slot.leading if separates_above else "") + saved
+    if header._prev is not None and not leading_has_blank_line(saved):  # noqa: SLF001
+        saved = header.leading + saved
+    header.leading = saved
 
 
 def _build_section_leading(doc: Document) -> str:
@@ -1851,9 +1889,7 @@ def _promoted_header_comments(head: StructuralHeaderSlot, nl: str) -> str:
     become the extracted document's opening block instead. The trailing
     blank keeps that block from attaching itself to the first construct.
     """
-    above = head.leading[separator_end(head.leading) :]
-    # Any trailing indent belonged to the header's own line, which is gone.
-    above = strip_trailing_ws(above)
+    above = _leading_comment_block(head.leading)
     if "#" in head.eol:
         above += f"{split_line(head.eol)[1]}{nl}"
     if not above:
@@ -2728,7 +2764,7 @@ def clone_aot_entry_layout(
 ) -> tuple[StructuralHeaderSlot | None, list[Slot]]:
     """Clone a structural source as an AoT header and body ready for publication.
 
-    An existing destination entry keeps its own header. A new one may
+    An existing destination entry keeps its header layout. A new one may
     take the source's header, normalised to ``[[path]]``. Its own body
     must precede forward-declared descendants because an AoT entry
     cannot be reopened with a later plain section header.
@@ -2798,6 +2834,10 @@ def _prepare_entry(
             )
         header.entry = header.owner_aot_entry = owner
     if previous is not None:
+        if header is not None and isinstance(body, _container.Container):
+            incoming = _declaration_comments(body._header, nl=doc._newline)  # noqa: SLF001
+            if any(incoming):
+                _merge_comments(header, incoming, _declaration_comments(header))
         tail = _last_body_kv(previous)
         if tail is not None:
             body_indent = trailing_ws(tail.leading)
@@ -2936,7 +2976,7 @@ def _replace_entry_header(previous: Table, header: StructuralHeaderSlot) -> None
     old = previous._header  # noqa: SLF001
     assert old is not None
     doc = previous._attached_doc  # noqa: SLF001
-    _replace_primary_in_place(header, old, doc)
+    insert_before(old, header, doc)
     for container in tuple(old._containers):  # noqa: SLF001
         if container is previous:
             continue
@@ -2956,6 +2996,8 @@ def assign_aot_entries(
     changed = replacement_indices(aot, indices, bodies)
     if not changed and len(bodies) == len(indices):
         return
+    doc = aot._attached_doc  # noqa: SLF001
+    old_head = doc._head  # noqa: SLF001
     removed = indices[len(bodies) :]
     departing = [
         aot[index] for index in sorted([index for _, index in changed] + list(removed))
@@ -3005,6 +3047,7 @@ def assign_aot_entries(
         for offset, entry in enumerate(added, start=start + len(indices)):
             _install_entry(aot, entry, index=offset)
             _populate_prepared_entry(entry, capture)
+    _keep_new_head_comments_attached(doc, old_head)
 
 
 def renormalise_aot_order(aot: AoT, new_logical_order: Sequence[Table]) -> None:
@@ -3142,17 +3185,6 @@ def _binding_run_neighbours(
     return predecessor, succ
 
 
-def _binding_primary_slot(parent: Container, key: str) -> Slot:
-    """Return a binding's direct slot, or its first descendant when implicit."""
-    refs = sorted(binding_refs(parent, key), key=_slot_order)
-    assert refs, "bound key must have refs"
-    path = (*parent._path, key)  # noqa: SLF001
-    return next(
-        (slot for slot in refs if _slot_binding_root(slot) == path),
-        refs[0],
-    )
-
-
 def _move_slots_to_anchor(
     parent: Container,
     slots: list[Slot],
@@ -3164,12 +3196,9 @@ def _move_slots_to_anchor(
     """Move ``slots`` to ``saved_anchor_prev`` in the doc-stream.
 
     Splices the contiguous block immediately after ``saved_anchor_prev``
-    (or to doc head), restores ``saved_leading`` on the new head via
-    :func:`restore_captured_leading`, re-files the block's refs at their
-    new doc position.
+    (or to doc head), restores the position's leading frame without replacing
+    the new head's comment block, and re-files the block's refs.
 
-    :func:`_installed_span` supplies nonempty slots in contiguous
-    doc-stream order; its caller leaves scattered installations in place.
     """
     doc = parent._layout_root  # noqa: SLF001
     assert doc is not None
@@ -3188,7 +3217,19 @@ def _move_slots_to_anchor(
             )
             _link_run_between(saved_anchor_prev, slots, nxt, doc)
 
-    restore_captured_leading(head, saved_leading, from_kv=from_kv)
+    leading = saved_leading
+    if "#" in saved_leading or "#" in head.leading:
+        leading = _with_leading_comment_block(
+            saved_leading, _leading_comment_block(head.leading)
+        )
+    if (
+        from_kv
+        and isinstance(head, StructuralHeaderSlot)
+        and saved_anchor_prev is not None
+        and not separator_end(saved_leading)
+    ):
+        leading = head.leading[: separator_end(head.leading)] + leading
+    head.leading = leading
     _terminate_unless_tail(tail, doc)
 
 
