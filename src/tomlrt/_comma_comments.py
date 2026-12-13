@@ -41,13 +41,14 @@ from tomlrt._trivia import leading_break, split_eol_section, split_lines
 from tomlrt._values import CommaItem
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from tomlrt._values import CommaValue
 
 _ItemT = TypeVar("_ItemT", bound=CommaItem)
 _KeyT = TypeVar("_KeyT")
 _ValueT = TypeVar("_ValueT")
+_EntriesT = TypeVar("_EntriesT", bound="tuple[str | None, ...]")
 
 
 # ---------------------------------------------------------------------------
@@ -309,6 +310,24 @@ class _CommaView(
     def __repr__(self) -> str:
         return repr(dict(self))
 
+    def _write_above(
+        self,
+        key: _KeyT,
+        entries: _EntriesT,
+        writer: Callable[[CommaValue[_ItemT], int, _EntriesT, str, str], None],
+    ) -> None:
+        idx = self._write_idx(key, materialize=bool(entries))
+        if idx is None:
+            return
+        if not entries:
+            # Empty assignment clears any existing block without promoting.
+            if self._get(idx) is not None:
+                self._clear(idx)
+            return
+        self._a.promote()
+        value_obj = self._a.value()
+        writer(value_obj, idx, entries, self._a.newline(), _value_indent(value_obj))
+
 
 class CommaEolView(_CommaView[_KeyT, str, _ItemT]):
     """EOL-comment mapping over a comma-value, keyed by ``_KeyT``."""
@@ -347,21 +366,7 @@ class CommaLeadingView(_CommaView[_KeyT, "tuple[str, ...]", _ItemT]):
     @override
     def __setitem__(self, key: _KeyT, value: tuple[str, ...] | list[str]) -> None:
         seq = _validate_comment_seq(value, "leading_comments")
-        idx = self._write_idx(key, materialize=bool(seq))
-        if idx is None:
-            return
-        if not seq:
-            # Empty assignment means "no leading comments" — a
-            # delete-if-present. Don't promote: zero comments need no
-            # newlines.
-            if self._get(idx) is not None:
-                self._clear(idx)
-            return
-        self._a.promote()
-        value_obj = self._a.value()
-        _set_attached_comments(
-            value_obj, idx, seq, self._a.newline(), _value_indent(value_obj)
-        )
+        self._write_above(key, seq, _set_attached_comments)
 
     @override
     def _clear(self, idx: int) -> None:
@@ -382,18 +387,7 @@ class CommaLeadingBlockView(_CommaView[_KeyT, "tuple[str | None, ...]", _ItemT])
         self, key: _KeyT, value: tuple[str | None, ...] | list[str | None]
     ) -> None:
         block = _validate_comment_entries(value, "leading_block", allow_none=True)
-        idx = self._write_idx(key, materialize=bool(block))
-        if idx is None:
-            return
-        if not block:
-            if self._get(idx) is not None:
-                self._clear(idx)
-            return
-        self._a.promote()
-        value_obj = self._a.value()
-        _set_above_block(
-            value_obj, idx, block, self._a.newline(), _value_indent(value_obj)
-        )
+        self._write_above(key, block, _set_above_block)
 
     @override
     def _clear(self, idx: int) -> None:

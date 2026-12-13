@@ -141,7 +141,7 @@ class Container(_View, dict[str, Any]):
         # The displacement root decides which internal bindings survive.
         # Per-node reset only forgets document-level attachment.
         assert self._inline
-        _clear_inline_document_binding(self)
+        self._layout_root = None
 
     def __init__(self) -> None:
         super().__init__()
@@ -1457,11 +1457,6 @@ def _copy_input(value: TomlInput, memo: dict[int, object] | None = None) -> Toml
         return {key: _copy_input(child, memo) for key, child in _mapping_items(value)}
     assert isinstance(value, list), "validated compound input expected"
     return [_copy_input(child, memo) for child in value]
-
-
-def _clear_inline_document_binding(t: Container) -> None:
-    """Forget document metadata while preserving inline CST ownership."""
-    t._layout_root = None  # noqa: SLF001
 
 
 def _to_python(v: object) -> object:
