@@ -1946,7 +1946,6 @@ def test_format_orphan_child_stops_before_outer_hosted_body() -> None:
     target["copy"] = held
     expected = td("""
         copy.x   =2
-
         [copy.c]
         y = 1
         """)

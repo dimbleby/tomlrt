@@ -246,8 +246,8 @@ them. Read roughly in this order:
   Inline replacements prepare their value before entering the replacement
   context, so conversion precedes deletion.
   Removal separates physical slot discovery (`owned_slots`) from logical
-  traversal (`_walk_views`). Collect every retained `_View` once,
-  including inline descendants, and pass that list to orphan transplantation.
+  traversal (`_walk_views`). Unlinking leaves the logical subtree intact:
+  walk its views directly during transplantation, including inline descendants.
   Internal hot-path conventions:
   - **Headed containers (`Document`, `SECTION`)** maintain `_body_tail`
     in O(1) directly from contiguous body links (`_advance_body_tail` /
@@ -414,7 +414,8 @@ wrong.
   plain wrappers and rootless factories are still walked for borrowed views.
   Detached whole AoTs move through the same header-bearing block installer
   as sections, retaining entry hosts without creating intermediate private
-  documents.
+  documents. An individually popped entry becomes a standalone section:
+  only its own `[[header]]` changes to `[header]`.
 - **Comma-value boundaries** live in exactly one predecessor record (or
   in `opening` at the head). Its `before`,
   `after`, and `following` channels retain the raw comma location. EOL
