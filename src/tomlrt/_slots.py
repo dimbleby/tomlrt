@@ -333,15 +333,17 @@ def stitch_run(prev: Slot | None, run: Sequence[Slot], nxt: Slot | None) -> None
     is linked. The caller is responsible for the document's own head and
     tail.
     """
-    key, step = _order_run_between(prev, nxt, len(run))
-    for slot in run:
-        slot._order = key  # noqa: SLF001
-        key += step
-        slot._prev = prev  # noqa: SLF001
-        slot._next = nxt  # noqa: SLF001
-        if prev is not None:
-            prev._next = slot  # noqa: SLF001
-        prev = slot
+    if run:
+        key, step = _order_run_between(prev, nxt, len(run))
+        for slot in run:
+            slot._order = key  # noqa: SLF001
+            key += step
+            slot._prev = prev  # noqa: SLF001
+            if prev is not None:
+                prev._next = slot  # noqa: SLF001
+            prev = slot
+    if prev is not None:
+        prev._next = nxt  # noqa: SLF001
     if nxt is not None:
         nxt._prev = prev  # noqa: SLF001
 

@@ -607,16 +607,9 @@ def unlink_slot(
     """
     p = slot._prev  # noqa: SLF001
     n = slot._next  # noqa: SLF001
-    if p is not None:
-        p._next = n  # noqa: SLF001
-    else:
-        doc._head = n  # noqa: SLF001
-        if n is not None and strip_new_head_leading:
-            _strip_leading_blank_lines(n)
-    if n is not None:
-        n._prev = p  # noqa: SLF001
-    else:
-        doc._tail = p  # noqa: SLF001
+    _link_run_between(p, (), n, doc)
+    if p is None and n is not None and strip_new_head_leading:
+        _strip_leading_blank_lines(n)
     slot._prev = None  # noqa: SLF001
     slot._next = None  # noqa: SLF001
 
@@ -2643,34 +2636,27 @@ def renormalise_aot_order(aot: AoT, new_logical_order: Sequence[Table]) -> None:
     if len(aot) <= 1:
         return
     doc = aot._attached_doc  # noqa: SLF001
-
-    # Include nested AoT owners so descendants cannot rebind to another
-    # entry when reparsed. Logical order is also physical header order.
     blocks_by_id = {id(table): owned_slots(table) for table in aot}
-    physical_blocks = list(blocks_by_id.values())
-    output_blocks = [blocks_by_id[id(table)] for table in new_logical_order]
-
-    region_predecessor = physical_blocks[0][0]._prev  # noqa: SLF001
-    region_successor = physical_blocks[-1][-1]._next  # noqa: SLF001
-    movable_slots = _slots_between(doc, region_predecessor, region_successor)
-    owned = {slot for block in physical_blocks for slot in block}
-    entry_placements = {
-        position[0]: (block, _leading_at(block[0], position[0]))
-        for position, block in zip(physical_blocks, output_blocks, strict=True)
-    }
-    placements: list[tuple[list[Slot], str]] = []
-    foreign_run: list[Slot] = []
-    for slot in movable_slots:
-        if slot in entry_placements:
-            placements.append(entry_placements[slot])
-            foreign_run = []
-        elif slot not in owned:
-            if not foreign_run:
-                placements.append((foreign_run, slot.leading))
-            foreign_run.append(slot)
-    _splice_blocks_in_order(
-        doc, movable_slots, placements, anchor_prev=region_predecessor
-    )
+    # Resolve the whole permutation before cutting any entries.
+    moves = [
+        (position, blocks_by_id[id(table)])
+        for position, table in zip(
+            blocks_by_id.values(), new_logical_order, strict=True
+        )
+    ]
+    old_tail = doc._tail  # noqa: SLF001
+    assert old_tail is not None
+    # Cut in physical order so each predecessor already survives the permutation.
+    groups: dict[Slot | None, list[tuple[list[Slot], str]]] = {}
+    for position, block in moves:
+        anchor = position[0]._prev  # noqa: SLF001
+        groups.setdefault(anchor, []).append(
+            (block, _leading_at(block[0], position[0]))
+        )
+        _cut_slots(doc, position)
+    for anchor, placements in groups.items():
+        _place_blocks(doc, anchor, placements)
+    _terminate_unless_tail(old_tail, doc)
     parent = aot._host  # noqa: SLF001
     assert parent is not None
     _invalidate_tail_header_chain(parent)
@@ -2679,60 +2665,28 @@ def renormalise_aot_order(aot: AoT, new_logical_order: Sequence[Table]) -> None:
     list.__setitem__(aot, slice(None), new_logical_order)
 
 
-def _slots_between(
-    doc: Document,
-    predecessor: Slot | None,
-    successor: Slot | None,
-) -> list[Slot]:
-    """Return the open linked-list interval between two stable boundary slots."""
-    out: list[Slot] = []
-    cur = predecessor._next if predecessor is not None else doc._head  # noqa: SLF001
-    while cur is not successor:
-        assert cur is not None, "slot interval successor is unreachable"
-        out.append(cur)
-        cur = cur._next  # noqa: SLF001
-    return out
+def _cut_slots(doc: Document, slots: list[Slot]) -> None:
+    """Cut each contiguous run of ordered slots, leaving foreign runs linked."""
+    prev = slots[0]._prev  # noqa: SLF001
+    for left, right in itertools.pairwise(slots):
+        if left._next is not right:  # noqa: SLF001
+            _link_run_between(prev, (), left._next, doc)  # noqa: SLF001
+            prev = right._prev  # noqa: SLF001
+    _link_run_between(prev, (), slots[-1]._next, doc)  # noqa: SLF001
 
 
-def _splice_blocks_in_order(
+def _place_blocks(
     doc: Document,
-    movable_slots: list[Slot],
+    anchor: Slot | None,
     placements: list[tuple[list[Slot], str]],
-    *,
-    anchor_prev: Slot | None,
 ) -> None:
-    """Publish a block permutation as one completed physical region.
-
-    Foreign slots retain their relative order; ``anchor_prev`` names
-    the surviving slot after which the gathered blocks belong. An anchor
-    beyond the movable span extends the region through that anchor.
-    """
-    assert movable_slots, "both callers permute a non-empty set of blocks"
-
-    predecessor = movable_slots[0]._prev  # noqa: SLF001
-    former_region_tail = movable_slots[-1]
-    successor = former_region_tail._next  # noqa: SLF001
-    if anchor_prev is not None and anchor_prev._order > former_region_tail._order:  # noqa: SLF001
-        successor = anchor_prev._next  # noqa: SLF001
-    region = _slots_between(doc, predecessor, successor)
-    movable = set(movable_slots)
-    final = [slot for slot in region if slot not in movable]
-    at = 0
-    if anchor_prev is not predecessor:
-        assert anchor_prev is not None
-        at = final.index(anchor_prev) + 1
-
+    """Insert all blocks sharing a surviving predecessor in one splice."""
     ordered: list[Slot] = []
     for block, leading in placements:
         block[0].leading = leading
         ordered.extend(block)
-    final[at:at] = ordered
-    assert len(final) == len(region)
-    if anchor_prev is not None:
-        ensure_terminator(anchor_prev, doc._newline)  # noqa: SLF001
-    _link_run_between(predecessor, final, successor, doc)
-
-    _terminate_unless_tail(former_region_tail, doc)
+    nxt = anchor._next if anchor is not None else doc._head  # noqa: SLF001
+    _link_run_between(anchor, ordered, nxt, doc)
 
 
 def _slot_binding_root(slot: Slot) -> tuple[str, ...]:
@@ -2836,6 +2790,39 @@ def _owned_child_key(slot: Slot, depth: int) -> str | None:
     return path[depth] if len(path) > depth else None
 
 
+def _sort_anchor(doc: Document, c: Container, slots: list[Slot]) -> Slot | None:
+    """Find the surviving predecessor after cutting the sorted container."""
+    first = slots[0]
+    anchor = first._prev  # noqa: SLF001
+    dotted = c._dotted_kvs  # noqa: SLF001
+    if not dotted:
+        return anchor
+
+    # Only dotted leaves share a body with foreign keys. Leave interleaved
+    # keys ahead of the gathered blocks, but never cross a foreign header.
+    host = _nearest_header_host(c)
+    header = host._header  # noqa: SLF001
+    tail = host._body_tail  # noqa: SLF001
+    assert tail is not None
+    if header is not None and header._order > first._order:  # noqa: SLF001
+        # A forward-declared child precedes the body hosting the leaves.
+        anchor = tail
+    else:
+        foreign = anchor._next if anchor is not None else doc._head  # noqa: SLF001
+        if not isinstance(foreign, KVSlot) or foreign._order > slots[-1]._order:  # noqa: SLF001
+            return anchor
+        cut = separator_end(first.leading)
+        foreign.leading = first.leading[:cut] + foreign.leading
+        first.leading = first.leading[cut:]
+        anchor = min(tail, slots[-1], key=_slot_order)
+
+    for kv in reversed(dotted):
+        if anchor is not kv:
+            break
+        anchor = kv._prev  # noqa: SLF001
+    return anchor
+
+
 def sort_container(
     c: Container,
     current: list[str],
@@ -2867,9 +2854,28 @@ def sort_container(
 
     Only mutates the CST; dict storage is the caller's responsibility.
     """
+    # Finish user callbacks before capturing physical positions.
+    pure_leaves: list[str] = []
+    mixed_keys: list[str] = []
+    pure_sections: list[str] = []
+    for k in current:
+        if k in c._bindings:  # noqa: SLF001
+            pure_leaves.append(k)
+        else:
+            child = c[k]
+            if isinstance(child, _container.Container) and child._dotted_kvs:  # noqa: SLF001
+                group = (
+                    pure_leaves if _resolve_tail_header(child) is None else mixed_keys
+                )
+                group.append(k)
+            else:
+                pure_sections.append(k)
+    for group in (pure_leaves, mixed_keys, pure_sections):
+        group.sort(key=key, reverse=reverse)
+    new_key_order = pure_leaves + mixed_keys + pure_sections
+
     doc = c._layout_root  # noqa: SLF001
     assert doc is not None
-
     c_plen = len(c._path)  # noqa: SLF001
 
     # c's explicit header is the region marker, not a sortable peer: it
@@ -2885,60 +2891,30 @@ def sort_container(
 
     leaves: dict[str, list[Slot]] = {}
     sections: dict[str, list[Slot]] = {}
-    keys = set(current)
     movable_slots: list[Slot] = []
     for slot in owned_slots(c):
         if slot is not header_slot:
             name = _owned_child_key(slot, c_plen)
-            if name is None or name not in keys:
+            if name is None:
                 continue
             groups = leaves if _spells_own_key(slot, c_plen + 1) else sections
             groups.setdefault(name, []).append(slot)
         movable_slots.append(slot)
 
-    pure_leaves: list[str] = []
-    mixed_keys: list[str] = []
-    pure_sections: list[str] = []
-    for k in current:
-        if k not in leaves:
-            pure_sections.append(k)
-        elif k in sections:
-            mixed_keys.append(k)
-        else:
-            pure_leaves.append(k)
-    for group in (pure_leaves, mixed_keys, pure_sections):
-        group.sort(key=key, reverse=reverse)
-    new_key_order = pure_leaves + mixed_keys + pure_sections
-
-    # `Container.sort` only calls in with at least two keys, each
-    # contributing a slot.
+    if (
+        current != list(c)
+        or leaves.keys() != set(pure_leaves + mixed_keys)
+        or sections.keys() != set(mixed_keys + pure_sections)
+    ):
+        msg = "container modified during sort"
+        raise ValueError(msg)
     assert movable_slots
 
-    movable_ids = set(movable_slots)
     earliest_owned = movable_slots[0]
-    region_predecessor = earliest_owned._prev  # noqa: SLF001
-
-    # Foreign slots interleaved in c's owned span must keep their
-    # re-parse scope. Hoist foreign KVs that still belong to c's
-    # containing scope to the region head; stop at a foreign header,
-    # which establishes its own scope and would capture c's dotted leaves
-    # if hoisted.
-    front_foreign: list[Slot] = []
-    seen = 1  # earliest_owned itself
-    scan: Slot | None = earliest_owned._next  # noqa: SLF001
-    while scan is not None and seen < len(movable_ids):
-        if scan in movable_ids:
-            seen += 1
-        elif isinstance(scan, StructuralHeaderSlot):
-            break
-        else:
-            front_foreign.append(scan)
-        scan = scan._next  # noqa: SLF001
-    if front_foreign:
-        leading = earliest_owned.leading
-        cut = separator_end(leading)
-        earliest_owned.leading = leading[cut:]
-        front_foreign[0].leading = leading[:cut] + front_foreign[0].leading
+    old_tail = doc._tail  # noqa: SLF001
+    assert old_tail is not None
+    _cut_slots(doc, movable_slots)
+    anchor_prev = _sort_anchor(doc, c, movable_slots)
 
     placements: list[tuple[list[Slot], str]] = []
     if header_slot is not None:
@@ -2958,24 +2934,8 @@ def sort_container(
                 position = (mixed if name in other else pure).popleft()
                 placements.append((block, _leading_at(block[0], position)))
 
-    anchor_prev = front_foreign[-1] if front_foreign else region_predecessor
-    first_slot = placements[0][0][0]
-    if isinstance(first_slot, KVSlot):
-        host = _nearest_header_host(c)
-        host_header = host._header  # noqa: SLF001
-        if (
-            host_header is not None and host_header._order > earliest_owned._order  # noqa: SLF001
-        ):
-            # A forward-declared child precedes the header hosting c's
-            # dotted body. Keep that header and its other body keys ahead
-            # of the sorted run rather than moving leaves out of scope.
-            anchor_prev = host._body_tail  # noqa: SLF001
-            assert anchor_prev is not None
-            while anchor_prev in movable_ids:
-                anchor_prev = anchor_prev._prev  # noqa: SLF001
-                assert anchor_prev is not None
-
-    _splice_blocks_in_order(doc, movable_slots, placements, anchor_prev=anchor_prev)
+    _place_blocks(doc, anchor_prev, placements)
+    _terminate_unless_tail(old_tail, doc)
     if sections:
         _invalidate_tail_header_chain(c)
     if leaves:
