@@ -9984,6 +9984,23 @@ def test_has_header_partitions_sections_from_leaves() -> None:
     assert doc.table("dotted").has_header("x") is False
 
 
+def test_sort_preserves_missing_priorities_table_created_by_lookup() -> None:
+    doc = tomlrt.loads(
+        td("""
+            build = true
+            test = true
+            """)
+    )
+    with pytest.raises(ValueError, match="modified during sort"):
+        doc.sort(key=lambda name: doc.ensure_table("priorities").get(name, 0))
+    assert tomlrt.dumps(doc) == td("""
+        build = true
+        test = true
+
+        [priorities]
+        """)
+
+
 def test_has_header_drives_custom_sort_key() -> None:
     src = td("""
         b = 1
