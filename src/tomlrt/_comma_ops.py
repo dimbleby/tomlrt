@@ -10,6 +10,7 @@ structure.
 
 from __future__ import annotations
 
+from itertools import chain
 from typing import TYPE_CHECKING, TypeVar
 
 from tomlrt._list_ops import delete_runs, index_runs
@@ -850,81 +851,59 @@ def splice_out(
     # sole newline, or emptying may collapse the pads).
     if is_multiline:
         cv.reset_multiline_cache()
-    orig_len = len(items)
     removed_runs = index_runs(sorted(removed_indices))
-    last_idx = orig_len - 1
-
-    # Removal only disturbs the boundaries adjacent to a run of removed
-    # items, so walk the runs: the cost is in what is removed, not in how
-    # many items the value holds. A run bounded by survivors on both sides
-    # leaves a seam, recorded as (position after removal, boundary before);
-    # a run reaching an end of the value exposes the survivor beyond it.
-    seams: list[tuple[int, int]] = []
-    first_survivor: int | None = None
-    last_survivor: int | None = None
+    seams: dict[int, Boundary] = {}
     dropped = 0
     for start, stop in removed_runs:
-        if start == 0:
-            first_survivor = stop if stop < orig_len else None
-        elif stop == orig_len:
-            last_survivor = start - 1
-        else:
-            seams.append((start - dropped, stop))
+        seams[start - dropped] = _bridge_gap(cv, start, cv, stop)
         dropped += stop - start
-
-    needed = {boundary for _, boundary in seams}
-    if first_survivor is not None:
-        needed.add(first_survivor)
-    if last_survivor is not None:
-        needed.update((last_survivor + 1, orig_len))
-    boundaries_before = {b: Boundary.capture(cv, b) for b in needed}
-    new_last_eol = ""
-    new_terminal_has_comma = False
-    if last_survivor is not None:
-        left_boundary = last_survivor + 1
-        boundaries_before[left_boundary].copy().remove_above().restore(
-            cv, left_boundary
-        )
-        new_last_eol = _take_eol(items[last_survivor])
-        new_terminal_has_comma = items[last_idx].has_comma
-
-    final = items[-1].following
-    for start, stop in removed_runs:
-        if start:
-            items[start - 1].following = items[stop - 1].following
     delete_runs(items, removed_runs)
+    _repair_gaps(cv, seams, nl, is_multiline=is_multiline)
 
-    if not items:
-        cv.opening = emptied_bracket_pad(cv.opening, final)
+
+def _bridge_gap(
+    target: _BoundaryValue, start: int, source: _BoundaryValue, stop: int
+) -> Boundary:
+    """Join the retained left item to the gap preceding the next survivor."""
+    right = Boundary.capture(source, stop)
+    if start:
+        left = target.items[start - 1]
+        if stop == len(source.items):
+            Boundary.capture(target, start).remove_above().restore(target, start)
+            eol = _take_eol(left)
+            left.after = ""
+            left.has_comma = right.has_comma
+            if not left.has_comma and "\n" in left.before:
+                left.before = ""
+            _put_eol(left, eol)
+        left.following = source.items[stop - 1].following
+    return right
+
+
+def _repair_gaps(
+    cv: CommaValue[_CV_ItemT],
+    seams: dict[int, Boundary],
+    nl: str,
+    *,
+    is_multiline: bool,
+) -> None:
+    """Repair row breaks and above-blocks at their final positions."""
+    end = len(cv.items)
+    if not end:
+        cv.opening = emptied_bracket_pad(cv.opening, seams[0].following.join())
         return
-    if last_survivor is not None:
-        new_last = items[-1]
-        new_last.after = ""
-        new_last.has_comma = new_terminal_has_comma
-        if not new_terminal_has_comma and "\n" in new_last.before:
-            new_last.before = ""
-        _put_eol(new_last, new_last_eol)
-        if is_multiline:
-            _shift_carried_boundary(
-                cv,
-                len(items),
-                nl,
-                old=boundaries_before[orig_len],
-            )
+    closing = seams.pop(end, None)
     if is_multiline:
-        for pos, boundary in seams:
-            _shift_carried_boundary(cv, pos, nl, old=boundaries_before[boundary])
-    indent = (
-        _value_indent(cv)
-        if any(boundary.above for boundary in boundaries_before.values())
-        else ""
-    )
-    if first_survivor is not None:
-        _replace_above(cv, 0, boundaries_before[first_survivor], nl, indent)
-    for pos, boundary in seams:
-        _replace_above(cv, pos, boundaries_before[boundary], nl, indent)
-    if last_survivor is not None:
-        _replace_above(cv, len(items), boundaries_before[orig_len], nl)
+        if closing is not None:
+            _shift_carried_boundary(cv, end, nl, old=closing)
+        for pos, boundary in seams.items():
+            if pos:
+                _shift_carried_boundary(cv, pos, nl, old=boundary)
+    indent = _value_indent(cv) if any(gap.above for gap in seams.values()) else ""
+    for pos, boundary in seams.items():
+        _replace_above(cv, pos, boundary, nl, indent)
+    if closing is not None:
+        _replace_above(cv, end, closing, nl)
 
 
 def _gap_has_comment(cv: _BoundaryValue, b: int) -> bool:
@@ -1011,8 +990,20 @@ def reorder_owned(
         shell.restore(cv, b)
 
 
-def strip_framing_comments(cv: CommaValue[_CV_ItemT]) -> None:
-    """Remove bracket-owned comments from a nonempty extracted value."""
+def project_layout(
+    source: CommaValue[_CV_ItemT],
+    cv: CommaValue[_CV_ItemT],
+    indices: list[int],
+    nl: str,
+) -> None:
+    """Join copied items across skipped runs, dropping bracket-owned comments."""
+    seams = {}
+    start = 0
+    for pos, index in enumerate(chain(indices, (len(source.items),))):
+        if index != start:
+            seams[pos] = _bridge_gap(cv, pos, source, index)
+        start = index + 1
+    _repair_gaps(cv, seams, nl, is_multiline=source.is_multiline())
     opening = Boundary.capture(cv, 0)
     _pad, comment, terminator = split_line(opening.following.head)
     if comment:
@@ -1025,6 +1016,7 @@ __all__ = [
     "Boundary",
     "CommaStyle",
     "detect_style",
+    "project_layout",
     "reindent_as_leader",
     "reorder_owned",
     "seam_eol_channel",
@@ -1034,5 +1026,4 @@ __all__ = [
     "splice_in",
     "splice_insert",
     "splice_out",
-    "strip_framing_comments",
 ]
