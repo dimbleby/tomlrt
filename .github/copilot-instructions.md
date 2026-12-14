@@ -332,8 +332,8 @@ them. Read roughly in this order:
 
 - **`_container.py`** — `Container` (the abstract base, a `dict`
   subclass), `Document`, and `Table`. Holds `_bindings`, `_dotted_kvs`,
-  `_path`, `_host`, `_layout_root`, `_body_tail`, `_tail_header`,
-  `_value`, `_header`, `_inline`. Exposes `_wire(layout_root=, parent=, path=)` — every
+  `_name`, `_host`, `_layout_root`, `_body_tail`, `_tail_header`,
+  `_value`, `_header`, `_inline`. Exposes `_wire(layout_root=, parent=, name=)` — every
   container construction site goes through it for the three common
   attachment fields; flavour-specific bits (`_inline`, `_value`,
   `_header`, `_body_tail`) stay explicit at the call site so the
@@ -405,9 +405,9 @@ wrong.
   Pass the destination document through nested conversions: a user hook may
   temporarily reattach the host before the new value has been published.
   Reattaching materialized inline trees preserves child hosts and local names;
-  only document ownership and keyed table paths need refreshing, in preorder.
-  Structural moves derive descendant paths from their owners as well; inline
-  tables inside arrays start relative paths, not document-rooted ones.
+  only document ownership needs refreshing below the root. `_path` reuses
+  the nearest header's key path and derives any suffix from local names.
+  Inline tables inside arrays start relative paths, not document-rooted ones.
   Factory materialization keeps pending inputs outside the rooted
   view's storage.
   Source protection can therefore capture a materialized subtree's root once;

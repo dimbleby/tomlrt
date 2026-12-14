@@ -55,7 +55,7 @@ class _Parser:
         # decides ``section_blank_separated``, so keep the gap itself
         # and classify it once at the end rather than at every header.
         latest_section_gap: str | None = None
-        seen_header = False
+        host_path: tuple[str, ...] = ()
         prev: Slot | None = None
 
         while sc.pos < end:
@@ -69,14 +69,14 @@ class _Parser:
             slot: Slot
             if ch == "[":
                 slot = self._parse_header(leading)
-                if seen_header:
+                if host_path:
                     latest_section_gap = leading
-                seen_header = True
+                host_path = slot.key_path
             elif ch == "\r":
                 msg = "stray carriage return"
                 raise sc.error(msg)
             else:
-                slot = self._parse_key_value(leading)
+                slot = self._parse_key_value(leading, host_path)
             slot._prev = prev  # noqa: SLF001
             if prev is not None:
                 prev._next = slot  # noqa: SLF001
@@ -134,10 +134,10 @@ class _Parser:
         )
         slot._order = self._next_order  # noqa: SLF001
         self._next_order += _ORDER_GAP
-        self._host = _apply_header(self._doc, slot, self._error, header_at)
+        self._host = _apply_header(self._doc, slot, (), self._error, header_at)
         return slot
 
-    def _parse_key_value(self, leading: str) -> KVSlot:
+    def _parse_key_value(self, leading: str, host_path: tuple[str, ...]) -> KVSlot:
         """Parse a ``key = value`` line.
 
         Precondition: cursor is at the start of the key.
@@ -154,13 +154,13 @@ class _Parser:
         sc.pos = pos + 1
         post_eq = sc.scan_inline_ws_text()
         host = self._host
-        value, decoded = self._parse_value(host, key_path, 0)
+        value, decoded = self._parse_value(host, key_path[-1], 0)
         eol = sc.scan_eol()
 
         slot = KVSlot(
             leading,
             eol,
-            host._path,  # noqa: SLF001
+            host_path,
             key_parts,
             key_seps,
             key_path,
@@ -174,7 +174,7 @@ class _Parser:
         return slot
 
     def _parse_value(
-        self, host: Container | Array, path: tuple[str, ...], depth: int
+        self, host: Container | Array, name: str | None, depth: int
     ) -> tuple[Value, DecodedValue]:
         """Build the physical value and its logical view together."""
         sc = self._sc
@@ -193,10 +193,9 @@ class _Parser:
         depth += 1
         if ch == "[":
             array_node = ArrayValue(None, opening)
-            name = path[-1] if path else None
             array = Array._view(array_node, self._doc, name, host)  # noqa: SLF001
             while sc.pos >= end or src[sc.pos] != "]":
-                value, decoded = self._parse_value(array, (), depth)
+                value, decoded = self._parse_value(array, None, depth)
                 item = ArrayItem(value)
                 self._finish_gap(item, "]")
                 array_node.items.append(item)
@@ -205,7 +204,7 @@ class _Parser:
             return array_node, array
 
         table_node = InlineTableValue(None, opening)
-        table = _inline_view(table_node, self._doc, host, path)
+        table = _inline_view(table_node, self._doc, host, name)
         while sc.pos >= end or src[sc.pos] != "}":
             key_at = sc.pos
             key_parts, key_seps, pre_eq, key_path = sc.scan_key()
@@ -216,7 +215,7 @@ class _Parser:
                 raise sc.error(msg)
             sc.pos += 1
             post_eq = sc.scan_inline_ws_text()
-            value, decoded = self._parse_value(target, key_path[-1:], depth)
+            value, decoded = self._parse_value(target, key_path[-1], depth)
             entry = InlineTableEntry(
                 value, key_parts, key_seps, key_path, pre_eq, post_eq
             )
