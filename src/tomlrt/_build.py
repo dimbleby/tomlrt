@@ -21,7 +21,12 @@ from tomlrt._layout_ops import (
     owned_slots,
 )
 from tomlrt._slots import KVSlot, StructuralHeaderSlot, stitch_run
-from tomlrt._validator import check_header, dotted_conflict, key_conflict
+from tomlrt._validator import (
+    check_header,
+    dotted_conflict,
+    inline_key_conflict,
+    key_conflict,
+)
 from tomlrt._values import (
     ArrayValue,
     EmptyAoTValue,
@@ -115,16 +120,28 @@ def _apply_header(
     return table
 
 
-def _resolve_inline_child(parent: Table, name: str) -> Table:
-    sub = parent.get(name)
-    if sub is None:
-        child = _make_table(parent, (*parent._path, name))  # noqa: SLF001
-        child._inline = True  # noqa: SLF001
-        dict.__setitem__(parent, name, child)
-        return child
-    assert isinstance(sub, Table)
-    assert sub._inline  # noqa: SLF001
-    return sub
+def _inline_target(
+    table: Table, path: tuple[str, ...], error: ErrorBuilder | None = None, at: int = 0
+) -> Table:
+    """Resolve dotted prefixes without extending a literal inline table."""
+    root = table
+    for name in path[:-1]:
+        child = table.get(name)
+        if child is None:
+            child = _make_table(table, (*table._path, name))  # noqa: SLF001
+            child._inline = True  # noqa: SLF001
+            dict.__setitem__(table, name, child)
+        elif not isinstance(child, Table) or child._value is not None:  # noqa: SLF001
+            assert error is not None
+            depth = len(table._path) - len(root._path) + 1  # noqa: SLF001
+            joined = ".".join(path[:depth])
+            msg = f"inline-table key {joined!r} already defined as a value"
+            raise error(msg, at=at)
+        table = child
+    if path[-1] in table:
+        assert error is not None
+        raise inline_key_conflict(table[path[-1]], path, error, at=at)
+    return table
 
 
 def _make_table(parent: Container | AoT, path: tuple[str, ...]) -> Table:
@@ -147,31 +164,28 @@ def _apply_kv(
     host: Container,
     error: ErrorBuilder | None = None,
     at: int = 0,
+    decoded: DecodedValue | None = None,
 ) -> None:
     """Validate (when parsing) and bind a KV into its current host."""
     path = slot.key_path
     target = host
     if len(path) > 1:
         target = _walk_dotted_kv(slot, host, error, at)
+        # The parser resolves dotted hosts only after checking value syntax.
+        if isinstance(decoded, (Container, Array)):
+            decoded._host = target  # noqa: SLF001
     name = path[-1]
     if error is not None:
+        assert decoded is not None
         if name in target:
             raise key_conflict(target[name], slot.host_path + path, error, at=at)
     else:
         assert name not in target
         assert host._body_tail is None or host._body_tail._order < slot._order  # noqa: SLF001
+        decoded = _decode_value(slot.value, target._layout_root, target, name)  # noqa: SLF001
     host._body_tail = slot  # noqa: SLF001
     target._bindings[name] = slot  # noqa: SLF001
-    dict.__setitem__(
-        target,
-        name,
-        _decode_value(
-            slot.value,
-            target._layout_root,  # noqa: SLF001
-            target,
-            name,
-        ),
-    )
+    dict.__setitem__(target, name, decoded)
 
 
 def _walk_dotted_kv(
@@ -230,38 +244,31 @@ def _decode_value(
             list.append(arr, _decode_value(item.value, layout_root, arr, None))
         return arr
     if isinstance(value, InlineTableValue):
-        return _decode_inline_table(value, layout_root, host, name)
+        table = _inline_view(value, layout_root, host, () if name is None else (name,))
+        for entry in value.items:
+            cur = _inline_target(table, entry.key_path)
+            leaf = entry.key_path[-1]
+            dict.__setitem__(
+                cur, leaf, _decode_value(entry.value, layout_root, cur, leaf)
+            )
+        return table
     return value.value
 
 
-def _decode_inline_table(
+def _inline_view(
     value: InlineTableValue,
     layout_root: Document | None,
     host: Container | Array | None,
-    name: str | None,
+    key_path: tuple[str, ...],
 ) -> Table:
     table = Table()
-    path: tuple[str, ...] = ()
-    if isinstance(host, Container):
-        assert name is not None
-        path = (*host._path, name)  # noqa: SLF001
     table._wire(  # noqa: SLF001
         layout_root=layout_root,
         parent=host,
-        path=path,
+        path=host._path + key_path if isinstance(host, Container) else (),  # noqa: SLF001
     )
     table._inline = True  # noqa: SLF001
     table._value = value  # noqa: SLF001
-    for entry in value.items:
-        decoded_key = entry.key_path
-        cur = table
-        for part in decoded_key[:-1]:
-            cur = _resolve_inline_child(cur, part)
-        leaf = decoded_key[-1]
-        assert leaf not in cur, (
-            f"duplicate inline-table key {leaf!r} reached builder; validator drift"
-        )
-        dict.__setitem__(cur, leaf, _decode_value(entry.value, layout_root, cur, leaf))
     return table
 
 

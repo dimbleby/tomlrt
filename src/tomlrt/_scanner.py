@@ -14,13 +14,10 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime, time
-from typing import TYPE_CHECKING, Final
+from typing import Final
 
 from tomlrt._errors import TOMLParseError
 from tomlrt._values import ScalarValue
-
-if TYPE_CHECKING:
-    from tomlrt._values import Value
 
 # Comment body: anything except newline + control chars (tab is OK).
 _RE_COMMENT_BODY: Final = re.compile(r"[^\r\n\x00-\x08\x0b-\x1f\x7f]*")
@@ -490,7 +487,7 @@ class _Scanner:
     # Bare value tokens (bool, special float, number, date/time); the parser
     # dispatches strings, arrays and inline tables itself.
 
-    def scan_value_atom(self) -> Value:
+    def scan_value_atom(self) -> ScalarValue:
         """Recognize a complete bare value directly in the source."""
         start = self.pos
         match = _RE_ATOM.match(self.src, start)
