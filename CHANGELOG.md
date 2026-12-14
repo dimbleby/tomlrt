@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Replacing a key-value line with a section now keeps its comments.
   Comments on the new section take precedence, as they do when replacing
   an entry in an array of tables.
+- Fixed a crash when replacing a key with an array of tables that references
+  the surrounding table. The table is now copied before the key is replaced,
+  so the copy includes the original value.
 
 ## [2.3.5] - 2026-12-04
 

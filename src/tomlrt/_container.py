@@ -596,6 +596,9 @@ class Container(_View, dict[str, Any]):
         if _is_inline_input(value):
             self._replace_with_inline(key, value)
             return
+        if isinstance(value, AoT) and value._layout_root is None:  # noqa: SLF001
+            _layout_ops.attach_aot(self, key, value, capture)
+            return
         # Structural overwrite keeps the doc-stream anchor but detaches
         # old user references from the live doc: every value
         # `_validate_input` accepts and the branches above declined is
@@ -642,16 +645,7 @@ class Container(_View, dict[str, Any]):
         if value._layout_root is not None and value:  # noqa: SLF001
             _layout_ops.adopt_private_block(self, key, value)
             return None
-        existing_entries: list[Table] = list(value)
-        promotion = _layout_ops.attach_aot(self, key, value)
-        list.clear(value)
-        dict.__setitem__(self, key, value)
-        _layout_ops.insert_aot_entries(
-            value,
-            existing_entries,
-            capture=capture,
-        )
-        return promotion
+        return _layout_ops.attach_aot(self, key, value, capture)
 
     def _attach_section(
         self, key: str, source: Container, capture: _SourceCapture | None = None
@@ -1413,7 +1407,9 @@ def _detached_inline_value(v: Container | Array) -> Value | None:
 def _clone_private_layout(value: Container | AoT) -> Table | AoT:
     """Copy structural layout into a private holder without taking its source."""
     holder = Document()
-    holder._newline = value._doc_newline  # noqa: SLF001
+    source = value._attached_doc  # noqa: SLF001
+    holder._newline = source._newline  # noqa: SLF001
+    holder._section_blank_separated = source._section_blank_separated  # noqa: SLF001
     with _sources_kept_intact(holder, (value,)):
         holder._setitem_validated("", value)  # noqa: SLF001
     result = dict.__getitem__(holder, "")
