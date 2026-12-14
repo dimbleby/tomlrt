@@ -2562,6 +2562,86 @@ def test_aot_factory_copies_a_live_section_it_holds() -> None:
     assert _reparses(tomlrt.dumps(dst)) == dst.to_dict()
 
 
+def test_aot_replacement_can_borrow_its_implicit_parent() -> None:
+    doc = tomlrt.loads("p.rows.data = 0x21 # keep\n")
+    parent = doc.table("p")
+    rows = AoT([{"snapshot": parent}])
+    entry = rows[0]
+    parent["rows"] = rows
+
+    assert parent.aot("rows") is rows
+    assert rows[0] is entry
+    out = tomlrt.dumps(doc)
+    assert out == td("""
+        [[p.rows]]
+        snapshot.rows.data = 0x21 # keep
+        """)
+    assert _reparses(out) == doc.to_dict()
+
+
+def test_aot_replacement_reuses_the_displaced_table_as_an_entry() -> None:
+    rows = AoT([{"v": 1}])
+    row = rows[0]
+    doc = Document()
+    doc["rows"] = row
+    doc["rows"] = rows
+    row["v"] = 2
+
+    assert doc.aot("rows")[0] is row
+    assert tomlrt.dumps(doc) == "[[rows]]\nv = 2\n"
+
+
+def test_aot_replacement_snapshots_repeated_sources_before_inserting_headers() -> None:
+    doc = tomlrt.loads("[old]\nx=1")
+    old = doc.table("old")
+    doc["old"] = AoT([{"a": old}, {"b": old}])
+    rows = doc.aot("old")
+    out = tomlrt.dumps(doc)
+
+    assert rows[0].table("a") is old
+    assert rows[1].table("b") is not old
+    assert out == td("""
+        [[old]]
+
+        [old.a]
+        x=1
+
+        [[old]]
+
+        [old.b]
+        x=1
+        """).removesuffix("\n")
+    assert _reparses(out) == doc.to_dict()
+
+
+def test_aot_replacement_keeps_implicit_snapshot_compact() -> None:
+    source = td("""
+        [p.a.x]
+        k=1
+        [p]
+        a.q=2
+        """)
+    doc = tomlrt.loads(source)
+    parent = doc.table("p")
+    a = parent.table("a")
+    parent["a"] = AoT([{"first": a}, {"second": a}])
+
+    out = tomlrt.dumps(doc)
+    assert out == td("""
+        [p]
+        [[p.a]]
+        first.q=2
+        [p.a.first.x]
+        k=1
+
+        [[p.a]]
+        second.q=2
+        [p.a.second.x]
+        k=1
+        """)
+    assert _reparses(out) == doc.to_dict()
+
+
 def test_nested_aot_factory_keeps_standalone_inline_child_ownership() -> None:
     standalone = Array([{"value": 1}])
     child = standalone.table(0)
