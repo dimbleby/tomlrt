@@ -19,10 +19,10 @@ from tomlrt._comma_ops import (
     _value_indent,
     _value_newline,
     detect_style,
+    project_layout,
     reorder_owned,
     splice_in,
     splice_out,
-    strip_framing_comments,
 )
 from tomlrt._format import set_comma_value_multiline
 from tomlrt._kind import _Kind
@@ -88,27 +88,28 @@ def copy_dotted_table(table: Container) -> InlineTableValue:
     assert source is not None
     prefix = table._path[len(root._path) :]  # noqa: SLF001
     depth = len(prefix)
-    # Splicing only rebinds discarded entries' layout, not their values.
-    # Keep originals alive until their memo entries are no longer needed.
-    discarded = [entry for entry in source.items if entry.key_path[:depth] != prefix]
-    memo = {id(entry): copy.copy(entry) for entry in discarded}
-    value = copy.deepcopy(source, memo)
-    del memo, discarded
+    indices = _subtree_entry_indices(source, prefix, table)
+    entries = []
+    for i in indices:
+        item = source.items[i]
+        entries.append(
+            InlineTableEntry(
+                item.value,
+                item.key_parts[depth:],
+                item.key_seps[depth:],
+                item.key_path[depth:],
+                item.pre_eq,
+                item.post_eq,
+                item.before,
+                item.has_comma,
+                item.after,
+                item.following,
+            )
+        )
+    value = InlineTableValue(entries, source.opening)
     multiline = source.is_multiline()
     newline = _value_newline(source) if multiline else table._doc_newline  # noqa: SLF001
-    removed = [
-        i for i, entry in enumerate(value.items) if entry.key_path[:depth] != prefix
-    ]
-    if removed:
-        splice_out(value, removed, newline, is_multiline=multiline)
-    strip_framing_comments(value)
-    value._key_index.clear()  # noqa: SLF001
-    for entry in value.items:
-        entry.key_parts = entry.key_parts[depth:]
-        entry.key_seps = entry.key_seps[depth:]
-        entry.key_path = entry.key_path[depth:]
-        value._key_index[entry.key_path] = entry  # noqa: SLF001
-    value.reset_multiline_cache()
+    project_layout(source, value, indices, newline)
     if multiline and not value.is_multiline():
         set_comma_value_multiline(
             value,
@@ -117,6 +118,10 @@ def copy_dotted_table(table: Container) -> InlineTableValue:
             indent=_value_indent(source),
             host=None,
         )
+    # Payload copy hooks may change the source, invalidating the indices.
+    memo: dict[int, object] = {}
+    for entry in entries:
+        entry.value = copy.deepcopy(entry.value, memo)
     return value
 
 
