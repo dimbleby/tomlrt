@@ -481,6 +481,7 @@ class Boundary:
             not is_terminal
             and (row_closed or break_before_comma)
             and not leading_break(holder)
+            and "#" not in self.following.above
         ):
             holder = (
                 reindent_as_leader(holder, indent)
@@ -926,57 +927,88 @@ def splice_out(
         _replace_above(cv, len(items), boundaries_before[orig_len], nl)
 
 
+def _gap_has_comment(cv: _BoundaryValue, b: int) -> bool:
+    if not b:
+        return "#" in cv.opening
+    item = cv.items[b - 1]
+    return "#" in item.before or "#" in item.after or "#" in item.following
+
+
+def _reorder_comments(
+    cv: CommaValue[_CV_ItemT],
+    incoming: dict[int, _CV_ItemT],
+    nl: str,
+) -> dict[int, Boundary]:
+    """Compose only gaps that lose or gain an item-owned comment."""
+    items = cv.items
+    boundaries: dict[int, Boundary] = {}
+    for pos in incoming:
+        if pos - 1 not in incoming and _gap_has_comment(cv, pos):
+            boundaries[pos] = Boundary.capture(cv, pos)
+        if _gap_has_comment(cv, pos + 1):
+            boundaries[pos + 1] = Boundary.capture(cv, pos + 1)
+    if not boundaries:
+        return {}
+
+    above = {items[b]: gap for b, gap in boundaries.items() if b in incoming}
+    eol = {items[b - 1]: gap for b, gap in boundaries.items() if b - 1 in incoming}
+    for pos, item in incoming.items():
+        if item in above and pos not in boundaries:
+            boundaries[pos] = Boundary.capture(cv, pos)
+        if item in eol and pos + 1 not in boundaries:
+            boundaries[pos + 1] = Boundary.capture(cv, pos + 1)
+
+    indent = _value_indent(cv)
+    for b, boundary in boundaries.items():
+        shell = boundary.copy()
+        right = incoming.get(b)
+        if right is not None and "#" in shell.above:
+            shell.remove_above()
+        left = incoming.get(b - 1)
+        if left is not None:
+            shell.remove_eol()
+            if left in eol:
+                shell.put_eol_from(eol[left], boundary)
+            shell.shift_carried_from(boundary, nl, indent, is_terminal=b == len(items))
+        if right is not None and right in above:
+            shell.carry_above_from(above[right], nl, indent)
+        elif (
+            right is None
+            and b < len(items)
+            and boundary.attached_lane == "before"
+            and shell.row_closed
+        ):
+            # A new post-comma EOL separates the unmoved item from its block.
+            shell.carry_above_from(boundary, nl, indent)
+        boundaries[b] = shell
+    return boundaries
+
+
 def reorder_owned(
     cv: CommaValue[_CV_ItemT],
     owned_positions: Sequence[int],
     new_owned: Sequence[_CV_ItemT],
     nl: str,
-    *,
-    is_multiline: bool,
 ) -> None:
     """Reorder selected items while boundary shells stay positional."""
-    if len(owned_positions) <= 1:
-        return
-    assert len(owned_positions) == len(new_owned)
     items = cv.items
-    if all(
-        items[pos] is entry
+    incoming = {
+        pos: entry
         for pos, entry in zip(owned_positions, new_owned, strict=True)
-    ):
+        if items[pos] is not entry
+    }
+    if not incoming:
         return
-    affected = {b for pos in owned_positions for b in (pos, pos + 1)}
-    boundaries = {b: Boundary.capture(cv, b) for b in affected}
-    above_by_item = {items[pos]: boundaries[pos] for pos in owned_positions}
-    left_by_item = {items[pos]: boundaries[pos + 1] for pos in owned_positions}
-    owned = set(owned_positions)
-    incoming = dict(zip(owned_positions, new_owned, strict=True))
-    indent = _value_indent(cv)
-    composed: dict[int, Boundary] = {}
-    for b, boundary in boundaries.items():
-        shell = boundary.copy()
-        if b in owned and "#" in shell.above:
-            shell.remove_above()
-        if b - 1 in owned:
-            shell.remove_eol()
-        left = incoming.get(b - 1)
-        if left is not None:
-            shell.put_eol_from(left_by_item[left], boundary)
-        if is_multiline and b - 1 in owned:
-            shell.shift_carried_from(
-                boundary,
-                nl,
-                indent,
-                is_terminal=b == len(items),
-            )
-        right = incoming.get(b)
-        if right is not None:
-            shell.carry_above_from(above_by_item[right], nl, indent)
-        composed[b] = shell
-
-    for pos, entry in incoming.items():
+    composed = _reorder_comments(cv, incoming, nl)
+    gaps = []
+    for pos in incoming:
+        item = items[pos]
+        gaps.append((item.before, item.has_comma, item.after, item.following))
+    for (pos, entry), gap in zip(incoming.items(), gaps, strict=True):
         items[pos] = entry
-    for b in sorted(affected):
-        composed[b].restore(cv, b)
+        entry.before, entry.has_comma, entry.after, entry.following = gap
+    for b, shell in composed.items():
+        shell.restore(cv, b)
 
 
 def strip_framing_comments(cv: CommaValue[_CV_ItemT]) -> None:

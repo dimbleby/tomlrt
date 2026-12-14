@@ -404,13 +404,7 @@ class Array(_View, list[Any]):
             return
         new_items = [items[j] for j in order]
         new_decoded = [self[j] for j in order]
-        reorder_owned(
-            self._value,
-            range(len(items)),
-            new_items,
-            self._doc_newline,
-            is_multiline=self._style().is_multiline,
-        )
+        reorder_owned(self._value, range(len(items)), new_items, self._doc_newline)
         list.__init__(self, new_decoded)
 
     @overload

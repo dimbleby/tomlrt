@@ -10586,6 +10586,76 @@ def test_sort_inline_groups_scattered_dotted_keys_with_ordered_dict() -> None:
     assert _reparses(expected) == doc.to_dict()
 
 
+def test_sort_inline_preserves_indent_at_stationary_entry() -> None:
+    doc = tomlrt.loads(
+        td("""
+            t = {
+              g.c=3,
+              foreign=0,
+            # middle
+            g.b=2,
+              g.a=1,
+            }
+            """)
+    )
+    doc.table("t").table("g").sort()
+    assert tomlrt.dumps(doc) == td("""
+        t = {
+          g.a=1,
+          foreign=0,
+        # middle
+        g.b=2,
+          g.c=3,
+        }
+        """)
+
+
+def test_sort_inline_keeps_foreign_comment_after_new_eol() -> None:
+    doc = tomlrt.loads(
+        td("""
+            t = {
+              g.c=3
+              # middle
+              ,foreign=0,
+              g.a=1, # a
+            }
+            """)
+    )
+    doc.table("t").table("g").sort()
+    assert dict(doc.table("t").leading_comments) == {"foreign": ("middle",)}
+    assert tomlrt.dumps(doc) == td("""
+        t = {
+          g.a=1
+          , # a
+          # middle
+          foreign=0,
+          g.c=3,
+        }
+        """)
+
+
+def test_reverse_preserves_stationary_comment_indent_after_new_eol() -> None:
+    doc = tomlrt.loads(
+        td("""
+            x = [
+              3,
+            # middle
+            2,
+              1, # one
+            ]
+            """)
+    )
+    doc.array("x").reverse()
+    assert tomlrt.dumps(doc) == td("""
+        x = [
+          1, # one
+        # middle
+        2,
+          3,
+        ]
+        """)
+
+
 def test_sort_detached_table_reorders_dict_storage() -> None:
     t = Table()
     t["c"] = 1
