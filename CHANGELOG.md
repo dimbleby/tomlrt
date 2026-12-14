@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.6] - 2026-12-14
+
 ### Fixed
 
 - Replacing a key-value line with a section now keeps its comments.
