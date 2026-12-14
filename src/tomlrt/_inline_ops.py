@@ -205,12 +205,7 @@ def _remove_entries(iv: InlineTableValue, indices: list[int], nl: str) -> None:
         del iv._key_index[iv.items[index].key_path]  # noqa: SLF001
     if not iv._key_index:  # noqa: SLF001
         iv._key_index.clear()  # noqa: SLF001
-    splice_out(
-        iv,
-        indices,
-        nl,
-        is_multiline=iv.is_multiline(),
-    )
+    splice_out(iv, indices, nl)
 
 
 def reorder_inline(c: Container, new_key_order: list[str]) -> None:

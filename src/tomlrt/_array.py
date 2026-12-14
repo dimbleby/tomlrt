@@ -21,6 +21,7 @@ from tomlrt._comma_comments import (
     CommaLeadingView,
 )
 from tomlrt._comma_ops import (
+    clear_items,
     detect_style,
     reorder_owned,
     splice_in,
@@ -34,9 +35,6 @@ from tomlrt._format import (
     set_comma_value_multiline,
 )
 from tomlrt._list_ops import replace_range, replacement_indices
-from tomlrt._trivia import (
-    emptied_bracket_pad,
-)
 from tomlrt._typecheck import _require_mapping, _validate_mapping
 from tomlrt._values import (
     ArrayItem,
@@ -339,12 +337,8 @@ class Array(_View, list[Any]):
         if not self:
             return
         _layout_ops.reset_displaced_views(*self)
-        self._value.opening = emptied_bracket_pad(
-            self._value.opening, self._value.items[-1].following
-        )
-        self._value.items.clear()
+        clear_items(self._value)
         list.clear(self)
-        self._value.reset_multiline_cache()
 
     @override
     def pop(self, index: SupportsIndex = -1) -> Any:
@@ -460,12 +454,7 @@ class Array(_View, list[Any]):
             removed = [_norm_index(index, len(items), "list assignment")]
         _layout_ops.reset_displaced_views(*(self[i] for i in removed))
         list.__delitem__(self, index if isinstance(index, slice) else removed[0])
-        splice_out(
-            self._value,
-            removed,
-            self._doc_newline,
-            is_multiline=self._value.is_multiline(),
-        )
+        splice_out(self._value, removed, self._doc_newline)
 
     @override
     def __iadd__(self, values: Iterable[Any]) -> Self:

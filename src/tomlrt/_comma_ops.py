@@ -835,20 +835,25 @@ def splice_insert(
         _rehome_above(cv, index, displaced, style, nl)
 
 
+def clear_items(cv: CommaValue[_CV_ItemT]) -> None:
+    """Empty a nonempty value, preserving bracket trivia."""
+    cv.opening = emptied_bracket_pad(cv.opening, cv.items[-1].following)
+    cv.items.clear()
+    cv.reset_multiline_cache()
+
+
 def splice_out(
-    cv: CommaValue[_CV_ItemT],
-    removed_indices: Sequence[int],
-    nl: str,
-    *,
-    is_multiline: bool,
+    cv: CommaValue[_CV_ItemT], removed_indices: Sequence[int], nl: str
 ) -> None:
     """Remove valid distinct item indices and repair the surviving seams."""
     assert removed_indices
     items = cv.items
     assert items
-    # A single-line value cannot gain a newline by removal, so only a
-    # currently multi-line value can flip (the removed item may hold the
-    # sole newline, or emptying may collapse the pads).
+    if len(removed_indices) == len(items):
+        clear_items(cv)
+        return
+    # Removal can lose the sole newline but cannot introduce one.
+    is_multiline = cv.is_multiline()
     if is_multiline:
         cv.reset_multiline_cache()
     removed_runs = index_runs(sorted(removed_indices))
@@ -889,9 +894,7 @@ def _repair_gaps(
 ) -> None:
     """Repair row breaks and above-blocks at their final positions."""
     end = len(cv.items)
-    if not end:
-        cv.opening = emptied_bracket_pad(cv.opening, seams[0].following.join())
-        return
+    assert end
     closing = seams.pop(end, None)
     if is_multiline:
         if closing is not None:
@@ -1015,6 +1018,7 @@ def project_layout(
 __all__ = [
     "Boundary",
     "CommaStyle",
+    "clear_items",
     "detect_style",
     "project_layout",
     "reindent_as_leader",
