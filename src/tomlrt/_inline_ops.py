@@ -249,13 +249,7 @@ def reorder_inline(c: Container, new_key_order: list[str]) -> None:
 
     new_owned = [e for k in new_key_order for e in blocks[k]]
     order_labels = [iv.items[pos]._order for pos in owned_positions]  # noqa: SLF001
-    reorder_owned(
-        iv,
-        owned_positions,
-        new_owned,
-        root._doc_newline,  # noqa: SLF001
-        is_multiline=iv.is_multiline(),
-    )
+    reorder_owned(iv, owned_positions, new_owned, root._doc_newline)  # noqa: SLF001
     for entry, order in zip(new_owned, order_labels, strict=True):
         entry._order = order  # noqa: SLF001
 
