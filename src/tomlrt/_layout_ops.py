@@ -969,7 +969,7 @@ def _transplant_to_orphan(
     if outer:
         for slot in outer:
             if slot.host_path:
-                _rebase_slot(slot, path, path, (), nl)
+                _rebase_slot(slot, len(path), path, (), nl)
         if slots[0] is not outer[0]:
             ensure_terminator(outer[-1], nl)
             _retarget_separator(slots[0], nl if orphan._section_blank_separated else "")  # noqa: SLF001
@@ -1641,6 +1641,19 @@ def populate_promoted_inline_entries(
         dict.__setitem__(leaf_parent, leaf, decoded)
 
 
+def _subtree_depth(view: Container | AoT) -> int:
+    """Measure a source from inside its subtree, independent of parent depth."""
+    levels = 0
+    while isinstance(view, _container.Table) and view._header is None and view:  # noqa: SLF001
+        if view._bindings:  # noqa: SLF001
+            kv = next(iter(view._bindings.values()))  # noqa: SLF001
+            return len(kv.host_path) + len(kv.key_path) - 1 - levels
+        # Without a direct binding, every child is structural.
+        view = next(iter(dict.values(view)))
+        levels += 1
+    return len(view._path) - levels  # noqa: SLF001
+
+
 def clone_graft_slots(
     view: Container | AoT,
     *,
@@ -1653,7 +1666,7 @@ def clone_graft_slots(
     cloned, _head = _clone_entry_slots(
         owned_slots(view),
         head_is_aot=False,
-        src_prefix=view._path,  # noqa: SLF001
+        src_depth=_subtree_depth(view),
         target_prefix=target_path,
         dst_newline=nl,
         head=own_header,
@@ -1759,7 +1772,7 @@ def extract_subtree_slots(src_table: Container) -> tuple[list[Slot], str]:
     cloned, cloned_head = _clone_entry_slots(
         src_slots,
         head_is_aot=False,
-        src_prefix=src_table._path,  # noqa: SLF001
+        src_depth=_subtree_depth(src_table),
         target_prefix=(),
         dst_newline=nl,
         head=head,
@@ -1873,7 +1886,7 @@ def _move_private_subtree(
 ) -> list[Slot]:
     """Detach and rebase private layout, leaving publication to the caller."""
     doc = dest_host._attached_doc  # noqa: SLF001
-    old_prefix = value._path  # noqa: SLF001
+    old_depth = _subtree_depth(value)
     slots = owned_slots(value)
     _release_private_binding(value)
     if host_path is None:
@@ -1881,7 +1894,7 @@ def _move_private_subtree(
     for slot in slots:
         _rebase_slot(
             slot,
-            old_prefix,
+            old_depth,
             new_prefix,
             host_path,
             doc._newline,  # noqa: SLF001
@@ -1981,7 +1994,7 @@ def _splice_implicit_run(
 
 def _rebase_slot(
     s: Slot,
-    old_prefix: tuple[str, ...],
+    old_depth: int,
     new_prefix: tuple[str, ...],
     host_path: tuple[str, ...],
     nl: str,
@@ -1994,25 +2007,24 @@ def _rebase_slot(
     """
     retarget_slot_newlines(s, nl)
     if isinstance(s, KVSlot):
-        if s.host_path[: len(old_prefix)] == old_prefix:
-            if old_prefix != new_prefix:
-                s.host_path = new_prefix + s.host_path[len(old_prefix) :]
+        # Ownership is known; only the host's depth determines the cut.
+        drop = old_depth - len(s.host_path)
+        if drop <= 0:
+            if s.host_path[:old_depth] != new_prefix:
+                s.host_path = new_prefix + s.host_path[old_depth:]
         else:
-            within = (*s.host_path, *s.key_path)[len(old_prefix) :]
-            new_key = (*new_prefix, *within)[len(host_path) :]
-            head_n = len(new_key) - len(within)
             s.host_path = host_path
             s.key_parts, s.key_seps, s.key_path = respell_key_prefix(
                 s.key_parts,
                 s.key_seps,
                 s.key_path,
-                len(s.key_path) - len(within),
-                new_key[:head_n],
+                drop,
+                new_prefix[len(host_path) :],
             )
         return
     assert isinstance(s, StructuralHeaderSlot)
     s.key_parts, s.key_seps, s.key_path = respell_key_prefix(
-        s.key_parts, s.key_seps, s.key_path, len(old_prefix), new_prefix
+        s.key_parts, s.key_seps, s.key_path, old_depth, new_prefix
     )
 
 
@@ -2020,7 +2032,7 @@ def _clone_entry_slots(
     src_slots: list[Slot],
     *,
     head_is_aot: bool,
-    src_prefix: tuple[str, ...],
+    src_depth: int,
     target_prefix: tuple[str, ...],
     dst_newline: str | None,
     head: StructuralHeaderSlot | None = None,
@@ -2041,7 +2053,7 @@ def _clone_entry_slots(
     for s in src_slots:
         c = s.__deepcopy__(memo)
         if dst_newline is not None:
-            _rebase_slot(c, src_prefix, target_prefix, host_path, dst_newline)
+            _rebase_slot(c, src_depth, target_prefix, host_path, dst_newline)
         if isinstance(c, StructuralHeaderSlot) and s is head:
             c.is_aot = head_is_aot
             cloned_head = c
@@ -2345,7 +2357,7 @@ def clone_aot_entry_layout(
     cloned, cloned_head = _clone_entry_slots(
         slots,
         head_is_aot=True,
-        src_prefix=source._path,  # noqa: SLF001
+        src_depth=_subtree_depth(source),
         target_prefix=path,
         dst_newline=nl,
         head=head,
@@ -2387,7 +2399,7 @@ def _prepare_entry(
         if previous is None:
             _rebase_slot(
                 header,
-                table._path,  # noqa: SLF001
+                len(header.key_path),
                 path,
                 path,
                 doc._newline,  # noqa: SLF001
