@@ -49,19 +49,19 @@ from tomlrt._trivia import (
     strip_trailing_ws,
 )
 from tomlrt._values import (
-    ArrayValue,
     InlineTableEntry,
-    InlineTableValue,
     ScalarValue,
     value_has_any_comment,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
 
     from tomlrt._slots import Slot
     from tomlrt._values import (
+        ArrayValue,
         CommaItem,
+        InlineTableValue,
         Value,
     )
 
@@ -418,36 +418,38 @@ def _canon_slot(
 # ---------------------------------------------------------------------------
 
 
-def _canon_inline_value(
-    v: ArrayValue | InlineTableValue,
+def _canon_value(
+    v: Value,
     *,
     nl: str,
     options: FormatOptions,
-    parent_indent: str,
-) -> None:
-    """Canonicalise inline array/table layout while preserving shape."""
-    items = v.items
-    multi = v.is_multiline()
-    item_indent = parent_indent + (" " * options.indent) if multi else parent_indent
+    indent: str | Callable[[], str] = "",
+) -> Value:
+    """Canonicalise a value, resolving the enclosing row only for multiline layout."""
+    if isinstance(v, ScalarValue):
+        if options.quote_style is not QuoteStyle.PRESERVE and isinstance(v.value, str):
+            lexeme = _quote_lexeme(v.lexeme, v.value, style=options.quote_style)
+            return v if lexeme == v.lexeme else ScalarValue(lexeme, v.value)
+        return v
 
-    for it in items:
+    if v.is_multiline():
+        outer = indent if isinstance(indent, str) else indent()
+        indent = outer + (" " * options.indent)
+        _canon_multiline_shape(
+            v,
+            nl=nl,
+            options=options,
+            item_indent=indent,
+            outer_indent=outer,
+        )
+    else:
+        _canon_single_line_inline(v)
+
+    for it in v.items:
         if isinstance(it, InlineTableEntry):
             _canon_key_equals(it, options=options)
-        it.value = _canon_value(
-            it.value, nl=nl, options=options, parent_indent=item_indent
-        )
-
-    if not multi:
-        _canon_single_line_inline(v)
-        return
-
-    _canon_multiline_shape(
-        v,
-        nl=nl,
-        options=options,
-        item_indent=item_indent,
-        outer_indent=parent_indent,
-    )
+        it.value = _canon_value(it.value, nl=nl, options=options, indent=indent)
+    return v
 
 
 def _canon_multiline_shape(
@@ -695,27 +697,6 @@ def _write_item_eol(
     )
 
 
-# ---------------------------------------------------------------------------
-# Value dispatch
-# ---------------------------------------------------------------------------
-
-
-def _canon_value(
-    v: Value,
-    *,
-    nl: str,
-    options: FormatOptions,
-    parent_indent: str = "",
-) -> Value:
-    if isinstance(v, ScalarValue):
-        if options.quote_style is not QuoteStyle.PRESERVE and isinstance(v.value, str):
-            lexeme = _quote_lexeme(v.lexeme, v.value, style=options.quote_style)
-            return v if lexeme == v.lexeme else ScalarValue(lexeme, v.value)
-        return v
-    _canon_inline_value(v, nl=nl, options=options, parent_indent=parent_indent)
-    return v
-
-
 def set_comma_value_multiline(
     value: ArrayValue | InlineTableValue,
     *,
@@ -770,52 +751,35 @@ def set_comma_value_multiline(
     value.reset_multiline_cache()
 
 
-def _advance_row_prefix(prefix: str, text: str) -> str:
-    """Keep the row's leading whitespace and at most its first nonblank character."""
-    newline = text.rfind("\n")
-    if newline >= 0:
-        prefix, text = "", text[newline + 1 :]
-    elif prefix and prefix[-1] not in " \t":
-        return prefix
-    return prefix + text[: len(leading_ws(text)) + 1]
-
-
 def _scan_rows(
-    v: Value, target: ArrayValue | InlineTableValue, prefix: str
-) -> tuple[str, str | None]:
-    """Track row indentation across ``v``'s rendering, locating ``target``.
+    v: Value, target: ArrayValue | InlineTableValue, row: str
+) -> tuple[str, bool]:
+    """Keep the last fragment containing a row break before ``target``.
 
-    ``prefix`` holds only leading whitespace and the first nonblank character.
-    Return the ending prefix and, once found, the prefix at ``target``.
-
-    An inline-table entry's ``key =`` prefix is skipped: it carries no
-    row break, and a value always renders at least one non-blank
-    character, so the row's own indent is unaffected either way.
+    Openings, scalar lexemes and complete gaps are separated by nonblank
+    characters, so a row's leading whitespace cannot span two fragments.
     """
     if v is target:
-        return prefix, prefix
-    if not isinstance(v, (ArrayValue, InlineTableValue)):
-        return _advance_row_prefix(prefix, v.render()), None
-    prefix = _advance_row_prefix(prefix, v._open + v.opening)  # noqa: SLF001
+        return row, True
+    if isinstance(v, ScalarValue):
+        return (v.lexeme if "\n" in v.lexeme else row), False
+    if "\n" in v.opening:
+        row = v.opening
     for it in v.items:
-        prefix, found = _scan_rows(it.value, target, prefix)
-        if found is not None:
-            return prefix, found
-        prefix = _advance_row_prefix(prefix, it.render_tail())
-    return _advance_row_prefix(prefix, v._close), None  # noqa: SLF001
+        row, found = _scan_rows(it.value, target, row)
+        if found:
+            return row, True
+        tail = it.render_tail()
+        if "\n" in tail:
+            row = tail
+    return row, False
 
 
-def _value_row_in_slot(
-    slot: KVSlot, value: ArrayValue | InlineTableValue
-) -> str | None:
-    """The indentation prefix of ``value``'s starting row within ``slot``.
-
-    ``None`` when ``value`` does not appear in ``slot``'s value subtree.
-    """
-    # A KV slot always starts a row, so its leading ends with one.
-    head = slot.leading.rsplit("\n", 1)[-1]
-    _, found = _scan_rows(slot.value, value, head)
-    return found
+def _value_row_in_slot(slot: KVSlot, value: ArrayValue | InlineTableValue) -> str:
+    """The indentation of the row on which ``value`` starts."""
+    row, found = _scan_rows(slot.value, value, slot.leading)
+    assert found, "internal: value is not under its host slot"
+    return leading_ws(row.rpartition("\n")[2])
 
 
 def _closing_indent(
@@ -830,9 +794,7 @@ def _closing_indent(
     """
     if host is None:
         return ""
-    found = _value_row_in_slot(host, value)
-    assert found is not None, "internal: value is not under its host slot"
-    return leading_ws(found)
+    return _value_row_in_slot(host, value)
 
 
 def format_inline_root(
@@ -849,12 +811,15 @@ def format_inline_root(
     step with its enclosing document rather than resetting it to column
     zero.
     """
-    _canon_inline_value(
-        value,
-        nl=nl,
-        options=options,
-        parent_indent=_closing_indent(value, host=host),
-    )
+    indent: str | None = None
+
+    def resolve() -> str:
+        nonlocal indent
+        if indent is None:
+            indent = _closing_indent(value, host=host)
+        return indent
+
+    _canon_value(value, nl=nl, options=options, indent=resolve)
 
 
 # ---------------------------------------------------------------------------
