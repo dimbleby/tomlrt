@@ -37,25 +37,19 @@ if TYPE_CHECKING:
     from tomlrt._values import Value
 
 
-def _outermost_inline(t: Container) -> Container:
-    """Walk up `_parent` until reaching the inline table that owns `_value`."""
+def _inline_location(
+    t: Container,
+) -> tuple[Container, InlineTableValue, tuple[str, ...]]:
+    """Resolve the physical inline table and its relative dotted prefix together."""
     cur = t
-    while cur._kind is _Kind.INLINE_DOTTED_INNER:  # noqa: SLF001
+    names = []
+    while cur._value is None:  # noqa: SLF001
+        names.append(cur._name)  # noqa: SLF001
         parent = cur._parent  # noqa: SLF001
         assert parent is not None, "internal: inline-dotted-inner without _parent"
         cur = parent
-    assert cur._kind is _Kind.INLINE_ROOT, (  # noqa: SLF001
-        f"internal: inline-table chain reached {cur._kind.name}; "  # noqa: SLF001
-        "expected INLINE_ROOT"
-    )
-    return cur
-
-
-def _entry_key_path(t: Container, leaf: str) -> tuple[str, ...]:
-    """Return the dotted path used as ``key_parts`` in the outermost value."""
-    root = _outermost_inline(t)
-    suffix = t._path[len(root._path) :]  # noqa: SLF001
-    return (*suffix, leaf)
+    names.reverse()
+    return cur, cur._value, tuple(names)  # noqa: SLF001
 
 
 def _subtree_entry_indices(
@@ -83,10 +77,7 @@ def _subtree_entry_indices(
 
 def copy_dotted_table(table: Container) -> InlineTableValue:
     """Clone a navigator's layout without copying unrelated value subtrees."""
-    root = _outermost_inline(table)
-    source = root._value  # noqa: SLF001
-    assert source is not None
-    prefix = table._path[len(root._path) :]  # noqa: SLF001
+    _, source, prefix = _inline_location(table)
     depth = len(prefix)
     indices = _subtree_entry_indices(source, prefix, table)
     entries = []
@@ -127,10 +118,8 @@ def copy_dotted_table(table: Container) -> InlineTableValue:
 
 def append_entry(t: Container, key: str, new_value: Value) -> None:
     """Append a fresh entry for `key` to the outermost inline table."""
-    root = _outermost_inline(t)
-    iv = root._value  # noqa: SLF001
-    assert iv is not None
-    key_path = _entry_key_path(t, key)
+    root, iv, prefix = _inline_location(t)
+    key_path = (*prefix, key)
 
     # Sample `=` padding from any existing entry; default to ` = `.
     if iv.items:
@@ -160,10 +149,8 @@ def overwrite_entry(t: Container, key: str, new_value: Value) -> None:
     without pruning the logical parent chain. Preserve single-line
     bracket padding while the value is transiently empty.
     """
-    root = _outermost_inline(t)
-    iv = root._value  # noqa: SLF001
-    assert iv is not None
-    full_path = _entry_key_path(t, key)
+    root, iv, prefix = _inline_location(t)
+    full_path = (*prefix, key)
     entry = iv._key_index.get(full_path)  # noqa: SLF001
     if entry is not None:
         entry.value = new_value
@@ -185,10 +172,8 @@ def delete_entry(t: Container, key: str) -> None:
     that prefix is removed. Emptying a dotted parent materialises it as
     an explicit empty inline table.
     """
-    root = _outermost_inline(t)
-    iv = root._value  # noqa: SLF001
-    assert iv is not None
-    full_path = _entry_key_path(t, key)
+    root, iv, prefix = _inline_location(t)
+    full_path = (*prefix, key)
 
     found = iv.find_entry(full_path)
     if found is not None:
@@ -237,11 +222,7 @@ def reorder_inline(c: Container, new_key_order: list[str]) -> None:
     reordered. ``new_key_order`` is trusted to be a permutation of
     ``dict.keys(c)``; dict storage is caller-owned.
     """
-    root = _outermost_inline(c)
-    iv = root._value  # noqa: SLF001
-    assert iv is not None
-
-    prefix = c._path[len(root._path) :]  # noqa: SLF001
+    root, iv, prefix = _inline_location(c)
     plen = len(prefix)
 
     blocks: dict[str, list[InlineTableEntry]] = {k: [] for k in new_key_order}
@@ -285,9 +266,7 @@ def ensure_inline_multiline(c: Container) -> None:
     promotes the whole physical table (the only place a row comment can
     live). No-op when already multi-line.
     """
-    root = _outermost_inline(c)
-    iv = root._value  # noqa: SLF001
-    assert iv is not None
+    root, iv, _ = _inline_location(c)
     if not iv.is_multiline():
         set_inline_multiline(root, multiline=True, indent="    ")
 

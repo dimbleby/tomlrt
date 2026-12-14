@@ -2519,6 +2519,23 @@ def test_aot_pop_keeps_the_entry_it_hands_back() -> None:
     assert _reparses(out) == doc.to_dict()
 
 
+def test_pop_entry_after_renaming_aot() -> None:
+    doc = tomlrt.loads(
+        td("""
+        [[servers]]
+        port=8080
+        """)
+    )
+    doc["backups"] = doc.pop("servers")
+    doc["primary"] = doc.aot("backups").pop()
+    assert tomlrt.dumps(doc) == td("""
+        backups = []
+
+        [primary]
+        port=8080
+        """)
+
+
 def test_aot_pop_insert_reattaches_empty_entry() -> None:
     doc = tomlrt.loads(
         td("""

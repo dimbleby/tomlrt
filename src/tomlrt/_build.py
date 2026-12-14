@@ -47,14 +47,14 @@ def _build_containers(root: Container, slots: list[Slot]) -> None:
     Each KV's host is threaded through from the most recent header.
     """
     current_host = root
+    root_path = host_path = root._path  # noqa: SLF001
     for slot in slots:
         if isinstance(slot, StructuralHeaderSlot):
-            current_host = _apply_header(root, slot)
+            current_host = _apply_header(root, slot, root_path)
+            host_path = slot.key_path
         else:
             assert isinstance(slot, KVSlot)
-            assert slot.host_path == current_host._path, (  # noqa: SLF001
-                f"KV host_path {slot.host_path} != current section {current_host._path}"  # noqa: SLF001
-            )
+            assert slot.host_path == host_path
             _apply_kv(slot, current_host)
 
 
@@ -66,18 +66,18 @@ def _build_containers(root: Container, slots: list[Slot]) -> None:
 def _apply_header(
     root: Container,
     slot: StructuralHeaderSlot,
+    root_path: tuple[str, ...],
     error: ErrorBuilder | None = None,
     at: int = 0,
 ) -> Table:
     """Validate (when parsing) and open a table header or fresh AoT entry."""
     path = slot.key_path
-    root_path = root._path  # noqa: SLF001
     assert path[: len(root_path)] == root_path
     parent = root
     for depth, name in enumerate(path[len(root_path) : -1], len(root_path) + 1):
         child = parent.get(name)
         if child is None:
-            child = _make_table(parent, path[:depth])
+            child = _make_table(parent, name)
             dict.__setitem__(parent, name, child)
         elif isinstance(child, AoT):
             child = child[-1]
@@ -99,7 +99,7 @@ def _apply_header(
         check_header(existing, path, is_aot=is_aot, error=error, at=at)
     if not is_aot:
         if existing is None:
-            table = _make_table(parent, path)
+            table = _make_table(parent, name)
             dict.__setitem__(parent, name, table)
         else:
             assert isinstance(existing, Table)
@@ -110,7 +110,7 @@ def _apply_header(
             _bind_aot(parent, name, existing)
             dict.__setitem__(parent, name, existing)
         assert isinstance(existing, AoT)
-        table = _make_table(existing, path)
+        table = _make_table(existing, name)
         list.append(existing, table)
     slot.container = table
     table._header = slot  # noqa: SLF001
@@ -128,7 +128,7 @@ def _inline_target(
     for name in path[:-1]:
         child = table.get(name)
         if child is None:
-            child = _make_table(table, (*table._path, name))  # noqa: SLF001
+            child = _make_table(table, name)
             child._inline = True  # noqa: SLF001
             dict.__setitem__(table, name, child)
         elif not isinstance(child, Table) or child._value is not None:  # noqa: SLF001
@@ -144,12 +144,12 @@ def _inline_target(
     return table
 
 
-def _make_table(parent: Container | AoT, path: tuple[str, ...]) -> Table:
+def _make_table(parent: Container | AoT, name: str) -> Table:
     table = Table()
     table._wire(  # noqa: SLF001
         layout_root=parent._layout_root,  # noqa: SLF001
         parent=parent,
-        path=path,
+        name=name,
     )
     return table
 
@@ -196,7 +196,7 @@ def _walk_dotted_kv(
     for depth, name in enumerate(path[:-1], 1):
         child = target.get(name)
         if child is None:
-            child = _make_table(target, (*target._path, name))  # noqa: SLF001
+            child = _make_table(target, name)
             dict.__setitem__(target, name, child)
         elif error is not None:
             if isinstance(child, AoT) or (
@@ -244,7 +244,7 @@ def _decode_value(
             list.append(arr, _decode_value(item.value, layout_root, arr, None))
         return arr
     if isinstance(value, InlineTableValue):
-        table = _inline_view(value, layout_root, host, () if name is None else (name,))
+        table = _inline_view(value, layout_root, host, name)
         for entry in value.items:
             cur = _inline_target(table, entry.key_path)
             leaf = entry.key_path[-1]
@@ -259,13 +259,13 @@ def _inline_view(
     value: InlineTableValue,
     layout_root: Document | None,
     host: Container | Array | None,
-    key_path: tuple[str, ...],
+    name: str | None,
 ) -> Table:
     table = Table()
     table._wire(  # noqa: SLF001
         layout_root=layout_root,
         parent=host,
-        path=host._path + key_path if isinstance(host, Container) else (),  # noqa: SLF001
+        name=name,
     )
     table._inline = True  # noqa: SLF001
     table._value = value  # noqa: SLF001

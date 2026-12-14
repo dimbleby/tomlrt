@@ -23,8 +23,7 @@ from tomlrt._comma_comments import (
     CommaCommentAdapter,
 )
 from tomlrt._inline_ops import (
-    _entry_key_path,
-    _outermost_inline,
+    _inline_location,
     ensure_inline_multiline,
 )
 from tomlrt._values import InlineTableEntry
@@ -44,17 +43,15 @@ class _InlineAdapter(CommaCommentAdapter[str, InlineTableEntry]):
 
     @override
     def value(self) -> InlineTableValue:
-        iv = _outermost_inline(self._c)._value  # noqa: SLF001
-        assert iv is not None
+        _, iv, _ = _inline_location(self._c)
         return iv
 
     @override
     def resolve(self, key: object) -> int | None:
         if not isinstance(key, str) or self._c._needs_layout:  # noqa: SLF001
             return None
-        iv = self.value()
-        key_path = _entry_key_path(self._c, key)
-        found = iv.find_entry(key_path)
+        _, iv, prefix = _inline_location(self._c)
+        found = iv.find_entry((*prefix, key))
         return None if found is None else found[0]
 
     @override
@@ -73,9 +70,7 @@ class _InlineAdapter(CommaCommentAdapter[str, InlineTableEntry]):
     def indexed_candidates(self) -> Iterator[tuple[str, int]]:
         if self._c._needs_layout:  # noqa: SLF001
             return
-        iv = self.value()
-        root = _outermost_inline(self._c)
-        prefix = self._c._path[len(root._path) :]  # noqa: SLF001
+        _, iv, prefix = _inline_location(self._c)
         plen = len(prefix)
         for i, e in enumerate(iv.items):
             kp = e.key_path

@@ -553,7 +553,7 @@ class AoT(_View, list["Table"]):
     and it can be passed wherever a `list` or `Sequence` is expected.
     """
 
-    __slots__ = ("_host", "_layout_root", "_path")
+    __slots__ = ("_host", "_layout_root", "_name")
 
     _inline = False
 
@@ -565,11 +565,18 @@ class AoT(_View, list["Table"]):
         """Construct a standalone array-of-tables."""
         super().__init__()
         self._layout_root: Document | None = None
-        self._path: tuple[str, ...] = ()
+        self._name = ""
         self._host: Container | None = None
         for entry in entries:
             e = _validate_mapping(entry, label="AoT entry")
             list.append(self, _make_unattached_entry(e))
+
+    @property
+    def _path(self) -> tuple[str, ...]:
+        assert self._host is not None
+        if self:
+            return self[0]._path  # noqa: SLF001
+        return (*self._host._path, self._name)  # noqa: SLF001
 
     def to_list(self) -> list[dict[str, Any]]:
         """Return a deep copy as a list of plain Python dictionaries."""

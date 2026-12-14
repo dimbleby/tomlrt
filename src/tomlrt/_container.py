@@ -127,7 +127,7 @@ class Container(_View, dict[str, Any]):
         "_host",
         "_inline",
         "_layout_root",
-        "_path",
+        "_name",
         "_tail_header",
         "_value",
     )
@@ -146,7 +146,7 @@ class Container(_View, dict[str, Any]):
     def __init__(self) -> None:
         super().__init__()
         self._layout_root: Document | None = None
-        self._path: tuple[str, ...] = ()
+        self._name = ""
         self._inline = False
         self._host: Array | AoT | Container | None = None
         self._bindings: dict[str, KVSlot] = {}
@@ -155,6 +155,19 @@ class Container(_View, dict[str, Any]):
         self._body_tail: Slot | None = None
         self._tail_header: StructuralHeaderSlot | object | None = None
         self._value: InlineTableValue | None = None
+
+    @property
+    def _path(self) -> tuple[str, ...]:
+        """Reuse the physical header path; only implicit suffixes need building."""
+        if self._header is not None:
+            return self._header.key_path
+        if self._host is None:
+            return ()
+        names: list[str] = []
+        host = _layout_ops._nearest_header_host(self, names)  # noqa: SLF001
+        names.reverse()
+        header = host._header  # noqa: SLF001
+        return (header.key_path if header is not None else ()) + tuple(names)
 
     @property
     def _parent(self) -> Container | None:
@@ -391,7 +404,7 @@ class Container(_View, dict[str, Any]):
         *,
         layout_root: Document | None,
         parent: Container | AoT | Array | None,
-        path: tuple[str, ...],
+        name: str | None,
     ) -> None:
         """Set the three common attachment fields shared by every Container.
 
@@ -402,7 +415,7 @@ class Container(_View, dict[str, Any]):
         """
         self._layout_root = layout_root
         self._host = parent
-        self._path = path
+        self._name = name or ""
 
     # ------------------------------------------------------------------
     # Typed accessors
@@ -1739,8 +1752,7 @@ def _host_kv_slot(view: Array | Container) -> KVSlot | None:
         cur = up
         up = cur._host  # noqa: SLF001
     assert isinstance(up, Container), "internal: attached value has no host container"
-    leaf = cur._name if isinstance(cur, Array) else cur._path[-1]  # noqa: SLF001
-    return up._bindings[leaf]  # noqa: SLF001
+    return up._bindings[cur._name]  # noqa: SLF001
 
 
 def _synth_value(
@@ -1774,14 +1786,8 @@ def _synth_value(
             from tomlrt._build import _decode_value  # noqa: PLC0415
 
             return value, _decode_value(value, layout_root, host, name)
-        if isinstance(v, Array):
-            v._name = name or ""  # noqa: SLF001
-        elif parent is None:
-            v._path = ()  # noqa: SLF001
-        else:
-            assert name is not None
-            v._path = (*parent._path, name)  # noqa: SLF001
-        _attach_inline_view(views, layout_root)
+        v._name = name or ""  # noqa: SLF001
+        _layout_ops.retarget_views(views, layout_root)
         cst, view = value, v
     elif isinstance(v, (dict, Mapping)):
         cst, view = _populate_inline_table(
@@ -1815,26 +1821,6 @@ def _retarget_to_doc(val: Value, layout_root: Document | None) -> None:
         retarget_value_newlines(val, layout_root._newline)  # noqa: SLF001
 
 
-def _attach_inline_view(
-    views: Iterable[_View],
-    layout_root: Document | None,
-) -> None:
-    """Reattach an inline tree whose internal hosts and local names are preserved.
-
-    The root is still hostless; `_synth_value` sets its new host afterward.
-    Preorder rebases each parent before its keyed descendants.
-    """
-    for node in views:
-        if isinstance(node, Container):
-            node._layout_root = layout_root  # noqa: SLF001
-            host = node._host  # noqa: SLF001
-            if isinstance(host, Container):
-                node._path = (*host._path, node._path[-1])  # noqa: SLF001
-        else:
-            assert isinstance(node, Array)
-            node._layout_root = layout_root  # noqa: SLF001
-
-
 def _populate_inline_table(
     table: Container,
     items: Sequence[tuple[str, TomlInput]],
@@ -1850,16 +1836,11 @@ def _populate_inline_table(
     identity is preserved; the plain-Mapping synth path passes a fresh
     ``Table()``. Entries use canonical single-line spacing.
     """
-    if parent is None:
-        path: tuple[str, ...] = ()
-    else:
-        assert name is not None, "name is required whenever parent is given"
-        path = (*parent._path, name)  # noqa: SLF001
     val = InlineTableValue()
     # Pending inputs are held by ``items``; publish only synthesized children.
     dict.clear(table)
     table._wire(  # noqa: SLF001
-        layout_root=layout_root, parent=parent, path=path
+        layout_root=layout_root, parent=parent, name=name
     )
     table._inline = True  # noqa: SLF001
     table._value = val  # noqa: SLF001
