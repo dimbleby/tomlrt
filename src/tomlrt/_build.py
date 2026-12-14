@@ -293,7 +293,7 @@ def populate_cloned_document(doc: Document, source: Document) -> None:
     slots, _head = _clone_entry_slots(
         owned_slots(source),
         head_is_aot=False,
-        src_prefix=(),
+        src_depth=0,
         target_prefix=(),
         dst_newline=None,
     )
