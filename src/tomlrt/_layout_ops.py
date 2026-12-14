@@ -1297,18 +1297,15 @@ def _nearest_header_host_tail(c: Container) -> Slot | None:
     return _parent_subtree_tail(_nearest_header_host(c))
 
 
-def _safe_header_anchor(anchor: Slot | None) -> Slot | None:
-    """Extend a subtree-tail anchor past any immediately-following bare KVs."""
-    while anchor is not None and isinstance(anchor._next, KVSlot):  # noqa: SLF001
-        anchor = anchor._next  # noqa: SLF001
-    return anchor
-
-
 def _child_header_anchor(parent: Container) -> Slot | None:
     """Return a safe anchor for a new header-backed child of ``parent``."""
-    return _safe_header_anchor(
-        _parent_subtree_tail(parent) or _nearest_header_host_tail(parent)
-    )
+    anchor = _parent_subtree_tail(parent)
+    if anchor is None:
+        return _nearest_header_host_tail(parent)
+    if isinstance(anchor._next, KVSlot):  # noqa: SLF001
+        # A dotted subtree can end in the middle of its host's body.
+        return _nearest_header_host(parent)._body_tail  # noqa: SLF001
+    return anchor
 
 
 def _splice_block_after(slots: list[Slot], anchor: Slot | None, doc: Document) -> None:
@@ -1970,9 +1967,7 @@ def _splice_implicit_run(
     if blocks:
         if slots[0] is blocks[0]:
             _retarget_separator(blocks[0], _build_section_leading(doc))
-        anchor = (
-            _safe_header_anchor(body[-1]) if body else _child_header_anchor(dest_parent)
-        )
+        anchor = body[-1] if body else _child_header_anchor(dest_parent)
         _splice_block_after(blocks, anchor, doc)
     return body + blocks
 
