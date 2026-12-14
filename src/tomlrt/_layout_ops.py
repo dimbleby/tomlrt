@@ -605,9 +605,16 @@ def unlink_slot(
     """
     p = slot._prev  # noqa: SLF001
     n = slot._next  # noqa: SLF001
-    _link_run_between(p, (), n, doc)
-    if p is None and n is not None and strip_new_head_leading:
-        _strip_leading_blank_lines(n)
+    if p is not None:
+        p._next = n  # noqa: SLF001
+    else:
+        doc._head = n  # noqa: SLF001
+        if n is not None and strip_new_head_leading:
+            _strip_leading_blank_lines(n)
+    if n is not None:
+        n._prev = p  # noqa: SLF001
+    else:
+        doc._tail = p  # noqa: SLF001
     slot._prev = None  # noqa: SLF001
     slot._next = None  # noqa: SLF001
 
