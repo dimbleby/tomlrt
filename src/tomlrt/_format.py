@@ -716,7 +716,7 @@ def set_comma_value_multiline(
     `_canon_single_line_inline`), so arrays collapse tight (``[1, 2]``)
     while inline tables keep their pad (``{ a = 1 }``).
 
-    ``host`` places the closing bracket -- see `_closing_indent`.
+    ``host`` places the closing bracket -- see `_value_row_in_slot`.
     """
     if multiline:
         _canon_multiline_shape(
@@ -724,7 +724,7 @@ def set_comma_value_multiline(
             nl=nl,
             options=_SHAPE_ONLY_OPTIONS,
             item_indent=indent,
-            outer_indent=_closing_indent(value, host=host),
+            outer_indent=_value_row_in_slot(host, value),
         )
     else:
         for i, it in enumerate(value.items):
@@ -775,26 +775,15 @@ def _scan_rows(
     return row, False
 
 
-def _value_row_in_slot(slot: KVSlot, value: ArrayValue | InlineTableValue) -> str:
-    """The indentation of the row on which ``value`` starts."""
+def _value_row_in_slot(
+    slot: KVSlot | None, value: ArrayValue | InlineTableValue
+) -> str:
+    """Align the closing bracket with the opening row, or column zero if detached."""
+    if slot is None:
+        return ""
     row, found = _scan_rows(slot.value, value, slot.leading)
     assert found, "internal: value is not under its host slot"
     return leading_ws(row.rpartition("\n")[2])
-
-
-def _closing_indent(
-    value: ArrayValue | InlineTableValue, *, host: KVSlot | None
-) -> str:
-    """The indent to place ``value``'s closing bracket at.
-
-    The bracket lines up with the row ``value`` starts on. ``host`` is
-    the KV slot whose value subtree contains ``value``, resolved by the
-    caller in O(depth). A detached value has no host and no enclosing
-    row, so it starts at column zero.
-    """
-    if host is None:
-        return ""
-    return _value_row_in_slot(host, value)
 
 
 def format_inline_root(
@@ -804,19 +793,13 @@ def format_inline_root(
     options: FormatOptions,
     host: KVSlot | None,
 ) -> None:
-    """Canonicalise an inline array/table formatted on its own.
-
-    Indents from the row the value starts on -- see
-    :func:`_closing_indent` -- so formatting it in isolation keeps it in
-    step with its enclosing document rather than resetting it to column
-    zero.
-    """
+    """Resolve the enclosing row at most once across multiline descendants."""
     indent: str | None = None
 
     def resolve() -> str:
         nonlocal indent
         if indent is None:
-            indent = _closing_indent(value, host=host)
+            indent = _value_row_in_slot(host, value)
         return indent
 
     _canon_value(value, nl=nl, options=options, indent=resolve)
