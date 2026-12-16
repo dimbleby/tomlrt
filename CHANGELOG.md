@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `FormatOptions(strip_comments=True)` removes all comments when formatting.
+
 ### Fixed
 
 - Deleting an array slice now calls `__index__` only once per bound or step,
