@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `FormatOptions(strip_comments=True)` removes all comments when formatting.
+
 ## [2.3.7] - 2026-12-14
 
 ### Fixed

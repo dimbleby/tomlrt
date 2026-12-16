@@ -1,4 +1,4 @@
-"""Canonicalise Container / Array layout without losing comments.
+"""Canonicalise Container / Array layout.
 
 Pure and idempotent. Shape-preserving: single-line inline values stay
 single-line, multi-line stay multi-line.
@@ -23,7 +23,7 @@ Inline arrays / inline tables
     final comma.
 
 Orphan comment blocks and EOL / leading-attached comments are preserved
-in place. Blank-line runs collapse to one; comment text is rewritten to
+in place by default. Blank-line runs collapse to one; comment text is rewritten to
 ``# body`` form when ``normalize_comments`` is enabled.
 """
 
@@ -125,6 +125,9 @@ class FormatOptions:
     and strips trailing whitespace. Layout around comments is canonicalised
     regardless.
 
+    ``strip_comments`` removes all comments in the formatted subtree,
+    overriding ``normalize_comments`` and ``eol_comment_spaces``.
+
     ``indent`` is the number of spaces added at each nested multiline array
     or inline-table level.
 
@@ -145,12 +148,14 @@ class FormatOptions:
         "multiline_trailing_comma",
         "normalize_comments",
         "quote_style",
+        "strip_comments",
     )
 
     def __init__(
         self,
         *,
         normalize_comments: bool = True,
+        strip_comments: bool = False,
         indent: int = 2,
         eol_comment_spaces: int = 1,
         multiline_trailing_comma: bool = True,
@@ -159,6 +164,7 @@ class FormatOptions:
         _validate_non_negative(indent, "indent")
         _validate_non_negative(eol_comment_spaces, "eol_comment_spaces")
         self.normalize_comments = normalize_comments
+        self.strip_comments = strip_comments
         self.indent = indent
         self.eol_comment_spaces = eol_comment_spaces
         self.multiline_trailing_comma = multiline_trailing_comma
@@ -270,7 +276,7 @@ def _canon_leading(
     leading = slot.leading
     cut = separator_end(leading)
     head_count = leading.count("\n", 0, cut)
-    middle = strip_trailing_ws(leading[cut:])
+    middle = "" if options.strip_comments else strip_trailing_ws(leading[cut:])
 
     middle_t = retarget_newlines(middle, nl)
     middle_t = _canon_trivia_text(middle_t, comments=options.normalize_comments)
@@ -297,6 +303,8 @@ def _canon_eol(eol: str, *, nl: str, options: FormatOptions) -> str:
     if "#" not in eol:
         return eol.lstrip(" \t")
     _pre, comment, term = split_line(eol)
+    if options.strip_comments:
+        return term
     if options.normalize_comments:
         comment = _canon_comment_text(comment)
     return f"{' ' * options.eol_comment_spaces}{comment}{term}"
@@ -468,7 +476,7 @@ def _canon_multiline_shape(
     text as it is composed. Nested values are untouched.
     """
     items = v.items
-    if not v.has_own_comment():
+    if options.strip_comments or not v.has_own_comment():
         _layout_without_comments(
             v,
             item_pad=nl + item_indent,
@@ -866,10 +874,11 @@ def format_document_trailing(
 ) -> str:
     """Canonicalise the trailing trivia of a :class:`Document`.
 
-    Retargets newlines and applies the same blank-line / comment
-    cleanup as :func:`_canon_trivia_text`. The preamble/epilogue split
-    is unaffected.
+    Stripping a preamble or epilogue removes its separator too.
+    Blank-only trivia still gets the usual blank-line cleanup.
     """
+    if options.strip_comments and "#" in trailing:
+        return ""
     return _canon_trivia_text(
         retarget_newlines(trailing, nl), comments=options.normalize_comments
     )
