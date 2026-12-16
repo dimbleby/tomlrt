@@ -443,7 +443,7 @@ def _canon_value(
             outer_indent=outer,
         )
     else:
-        _canon_single_line_inline(v)
+        _layout_without_comments(v)
 
     for it in v.items:
         if isinstance(it, InlineTableEntry):
@@ -468,12 +468,19 @@ def _canon_multiline_shape(
     text as it is composed. Nested values are untouched.
     """
     items = v.items
-    above_blocks: list[str] = [""] * len(items)
-    if v.has_own_comment():
-        for i in range(len(items)):
-            boundary = Boundary.capture(v, i)
-            above_blocks[i] = _format_above_block(boundary.above)
-            boundary.remove_above().restore(v, i)
+    if not v.has_own_comment():
+        _layout_without_comments(
+            v,
+            item_pad=nl + item_indent,
+            closing_pad=nl + outer_indent,
+            trailing_comma=options.multiline_trailing_comma,
+        )
+        return
+    above_blocks = []
+    for i in range(len(items)):
+        boundary = Boundary.capture(v, i)
+        above_blocks.append(_format_above_block(boundary.above))
+        boundary.remove_above().restore(v, i)
     last_row_closed = _canon_multi_line_items(
         items,
         above_blocks=above_blocks,
@@ -570,23 +577,25 @@ def _compose_pad(
     )
 
 
-def _inner_space(v: ArrayValue | InlineTableValue) -> str:
-    """Bracket-inner padding for a single-line inline value.
-
-    Inline tables wear ``{ a = 1 }`` with one space; inline arrays wear
-    ``[a, b]`` with none.
-    """
-    return v._single_line_pad if v.items else ""  # noqa: SLF001
-
-
-def _canon_single_line_inline(v: ArrayValue | InlineTableValue) -> None:
+def _layout_without_comments(
+    v: ArrayValue | InlineTableValue,
+    *,
+    item_pad: str | None = None,
+    closing_pad: str = "",
+    trailing_comma: bool = False,
+) -> None:
+    """Lay out one item per row when given row pads, otherwise use one line."""
     n = len(v.items)
-    v.opening = _inner_space(v)
+    if item_pad is None:
+        v.opening = closing_pad = v._single_line_pad if n else ""  # noqa: SLF001
+        item_pad = " "
+    else:
+        v.opening = item_pad if n else closing_pad
     for k, seam in enumerate(v.items, 1):
-        seam.following = " " if k < n else _inner_space(v)
+        seam.following = item_pad if k < n else closing_pad
         seam.before = ""
         seam.after = ""
-        seam.has_comma = k < n
+        seam.has_comma = k < n or trailing_comma
 
 
 def _canon_multi_line_items(
@@ -712,8 +721,8 @@ def set_comma_value_multiline(
     and not a `format` request.
 
     Collapsing raises `TOMLError` when a comment would be orphaned. The
-    single-line bracket pad is driven by ``value._single_line_pad`` (via
-    `_canon_single_line_inline`), so arrays collapse tight (``[1, 2]``)
+    single-line bracket pad is driven by ``value._single_line_pad``,
+    so arrays collapse tight (``[1, 2]``)
     while inline tables keep their pad (``{ a = 1 }``).
 
     ``host`` places the closing bracket -- see `_value_row_in_slot`.
@@ -745,7 +754,7 @@ def set_comma_value_multiline(
                 "header or trailing trivia contains comments"
             )
             raise TOMLError(msg)
-        _canon_single_line_inline(value)
+        _layout_without_comments(value)
     # The explicit single<->multi toggle is the one operation that can flip
     # shape without removing an item; drop the memo so it recomputes.
     value.reset_multiline_cache()
