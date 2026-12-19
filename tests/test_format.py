@@ -1403,6 +1403,102 @@ def test_format_options_can_be_updated() -> None:
     assert tomlrt.dumps(doc) == expected
 
 
+def test_strip_comments_throughout_document() -> None:
+    src = td("""
+        # preamble
+
+        # leading
+        items = [ # opening
+          # before
+          "a", # inline
+          # after
+        ] # closing
+        # orphan
+
+        [section] # header
+        "#key" = { # table
+          value = "# data" # before comma
+          , # after comma
+          empty = [
+            # only comment
+          ],
+          # end
+        }
+
+        # epilogue
+    """)
+    doc = tomlrt.loads(src)
+    expected = td("""
+        items = [
+          "a"
+        ]
+
+        [section]
+        "#key" = {
+          value = "# data",
+          empty = [
+          ]
+        }
+    """)
+    options = tomlrt.FormatOptions(
+        strip_comments=True, normalize_comments=False, multiline_trailing_comma=False
+    )
+    doc.format(options=options)
+    assert tomlrt.dumps(doc) == expected
+    assert reparses(expected) == reparses(src)
+    doc.format(options=options)
+    assert tomlrt.dumps(doc) == expected
+
+
+def test_strip_comments_scoped_to_array() -> None:
+    src = td("""
+        a = [
+          1 # inside
+        ] # outside
+    """)
+    doc = tomlrt.loads(src)
+    doc.array("a").format(options=tomlrt.FormatOptions(strip_comments=True))
+    assert tomlrt.dumps(doc) == td("""
+        a = [
+          1,
+        ] # outside
+    """)
+
+
+def test_strip_comments_scoped_to_section() -> None:
+    src = td("""
+        root = 1 # keep
+
+        # remove
+        [a] # remove
+        key = 2 # remove
+
+        # keep
+        [b] # keep
+    """)
+    doc = tomlrt.loads(src)
+    doc.table("a").format(options=tomlrt.FormatOptions(strip_comments=True))
+    assert tomlrt.dumps(doc) == td("""
+        root = 1 # keep
+
+        [a]
+        key = 2
+
+        # keep
+        [b] # keep
+    """)
+
+
+def test_strip_comments_without_final_newline() -> None:
+    options = tomlrt.FormatOptions(strip_comments=True)
+    doc = tomlrt.loads("a = 1 # end")
+    doc.format(options=options)
+    assert tomlrt.dumps(doc) == "a = 1"
+    doc = tomlrt.loads("# only")
+    doc.format(options=options)
+    assert tomlrt.dumps(doc) == ""
+
+
 def test_all_format_options_interact_without_changing_data() -> None:
     src = td("""
         root=1#   root

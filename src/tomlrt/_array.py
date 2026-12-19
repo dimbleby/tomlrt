@@ -238,12 +238,13 @@ class Array(_View, list[Any]):
         """Canonicalise this array's formatting in place.
 
         Rewrites whitespace, indentation, separators, and newlines
-        while retaining comments and keeping multi-line values multi-line.
+        while keeping multi-line values multi-line.
         A multi-line array's closing bracket lines up with the row the
         array starts on.
 
         Use ``FormatOptions(normalize_comments=False)`` to leave comment
-        text untouched.
+        text untouched or ``FormatOptions(strip_comments=True)`` to remove
+        all comments inside the array.
         """
         resolved = _resolve_format_options(options=options)
         format_inline_root(

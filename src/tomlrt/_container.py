@@ -323,11 +323,12 @@ class Container(_View, dict[str, Any]):
         """Canonicalise this container's formatting in place.
 
         Normalizes spacing, indentation, and blank lines in this table
-        and its children. Comments are retained, and multi-line values
-        stay multi-line. Newlines use the document's line endings.
+        and its children. Multi-line values stay multi-line. Newlines
+        use the document's line endings.
 
         Use ``FormatOptions(normalize_comments=False)`` to leave comment
-        text untouched.
+        text untouched or ``FormatOptions(strip_comments=True)`` to remove
+        all comments in the formatted subtree.
 
         Add a newly created table to a document before formatting it.
         For inline tables defined by dotted keys, format the enclosing
