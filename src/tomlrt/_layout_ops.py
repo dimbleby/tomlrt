@@ -23,11 +23,11 @@ import itertools
 import operator
 from collections import deque
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from tomlrt import _array, _container
 from tomlrt._comment_text import _split_preamble
-from tomlrt._kind import _Kind
+from tomlrt._kind import _Kind, _Stale
 from tomlrt._list_ops import delete_runs, index_runs, replace_range, replacement_indices
 from tomlrt._scalar import SCALAR_TYPES
 from tomlrt._slots import (
@@ -318,8 +318,7 @@ def _anchor_in_parent_direct_body(parent: Container, anchor_prev: Slot | None) -
 _slot_order = operator.attrgetter("_order")
 """The sort key of linked slots in doc-stream order."""
 
-_STALE_TAIL = object()
-"""Sentinel marking a container's ``_tail_header`` for lazy recomputation."""
+_STALE_TAIL: Final = _Stale.TAIL
 
 
 def _note_header_chain(start: Container, header: StructuralHeaderSlot) -> None:
@@ -328,9 +327,7 @@ def _note_header_chain(start: Container, header: StructuralHeaderSlot) -> None:
     cur: Container | None = start
     while cur is not None:
         th = cur._tail_header  # noqa: SLF001
-        if th is not _STALE_TAIL and (
-            th is None or (isinstance(th, StructuralHeaderSlot) and th._order < order)  # noqa: SLF001
-        ):
+        if th is not _STALE_TAIL and (th is None or th._order < order):  # noqa: SLF001
             cur._tail_header = header  # noqa: SLF001
         cur = cur._parent  # noqa: SLF001
 
@@ -345,7 +342,7 @@ def _invalidate_tail_header_chain(start: Container) -> None:
 
 def _adjacent_surviving_tail_header(
     c: Container, depth: int, departing_th: StructuralHeaderSlot, departing: set[int]
-) -> StructuralHeaderSlot | object:
+) -> StructuralHeaderSlot | _Stale | None:
     """Try an O(1) exact replacement for ``c._tail_header`` before ``departing_th``.
 
     If a surviving child's ``_tail_header`` (or ``c._header``) has its
@@ -360,7 +357,7 @@ def _adjacent_surviving_tail_header(
     else:
         assert isinstance(prev, StructuralHeaderSlot)
         path = prev.key_path
-    cand: object = c._header  # noqa: SLF001
+    cand: StructuralHeaderSlot | _Stale | None = c._header  # noqa: SLF001
     if len(path) > depth:
         val = dict.get(c, path[depth])
         if isinstance(val, _array.AoT) and val:
@@ -398,7 +395,6 @@ def _resolve_tail_header(c: Container) -> StructuralHeaderSlot | None:
     if th is _STALE_TAIL:
         th = max(_iter_subtree_headers(c), key=_slot_order, default=None)
         c._tail_header = th  # noqa: SLF001
-    assert th is None or isinstance(th, StructuralHeaderSlot)
     return th
 
 
