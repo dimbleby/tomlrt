@@ -100,6 +100,7 @@ if TYPE_CHECKING:
     from _typeshed import SupportsKeysAndGetItem, SupportsRichComparison
 
     from tomlrt._format import FormatOptions
+    from tomlrt._kind import _Stale
     from tomlrt._layout_ops import _SourceCapture
     from tomlrt._slots import KVSlot, Slot, StructuralHeaderSlot
     from tomlrt._values import Scalar, Value
@@ -153,7 +154,7 @@ class Container(_View, dict[str, Any]):
         self._dotted_kvs: list[KVSlot] | None = None
         self._header: StructuralHeaderSlot | None = None
         self._body_tail: Slot | None = None
-        self._tail_header: StructuralHeaderSlot | object | None = None
+        self._tail_header: StructuralHeaderSlot | _Stale | None = None
         self._value: InlineTableValue | None = None
 
     @property
