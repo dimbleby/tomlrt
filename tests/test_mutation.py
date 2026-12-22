@@ -4905,15 +4905,10 @@ def test_overwrite_first_section_with_value_successor_is_synth_anchor() -> None:
         [fruit.apple]
         """)
     assert _reparses(out) == doc.to_dict()
-    """Sorting a container whose owned span has an interleaved foreign
-    (outer-scope) key must not push that key into a sub-section's scope.
 
-    Regression: ``reorder_container`` gathered the non-contiguous
-    ``many.dots`` runs across the root key ``kfor``, shoving ``kfor``
-    after ``[many.dots.sub]`` — re-parse then bound it under
-    ``many.dots.sub``. The foreign key is now hoisted to the region
-    head and ``many`` is gathered contiguously.
-    """
+
+def test_sort_keeps_foreign_key_out_of_nested_section() -> None:
+    """A root key among the sorted ones must stay above ``[many.dots.sub]``."""
     doc = tomlrt.loads(
         td("""
             many.dots.a = 1
@@ -13337,23 +13332,18 @@ def test_adopt_private_implicit_anchors_before_unrelated_later_header() -> None:
     assert _reparses(out) == doc.to_dict()
 
 
-def test_adopt_private_section_adds_terminator_when_not_at_doc_tail() -> None:
-    """A private orphan detached via ``pop()`` may have lost its own
-    trailing newline (it used to be the very last thing in its source
-    document). ``adopt_private_section`` must add one back when the
-    orphan's content lands anywhere but this document's new tail —
-    exercised here by adopting it in between two other sections."""
+def test_reattached_section_gets_a_newline_when_not_last() -> None:
     doc = tomlrt.loads(
         td("""
         [dest]
         k = 1
 
-        [other]
-        x = 1
-
         [trailing]
         y = 1
-        """)
+
+        [other]
+        x = 1
+        """).removesuffix("\n")
     )
     orphan = doc.pop("other")
     doc["dest"]["sub"] = orphan
