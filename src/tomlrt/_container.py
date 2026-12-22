@@ -910,7 +910,7 @@ class Container(_View, dict[str, Any]):
             dict.__setitem__(host, parts[-1], value)
             cur._setitem_validated(parts[i], first)  # noqa: SLF001
             return host[parts[-1]]
-        elif self._layout_root is not None and (
+        elif cur._layout_root is not None and (  # noqa: SLF001
             _is_section(value) or isinstance(value, AoT)
         ):
             # Only the installed value needs an explicit header.
