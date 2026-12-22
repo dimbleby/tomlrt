@@ -1447,16 +1447,12 @@ def _aot_header_indent(aot: AoT, index: int | None = None) -> str:
 
 def add_aot_entry(
     aot: AoT,
-    body: Mapping[str, TomlInput] | None,
+    body: Mapping[str, TomlInput],
     *,
     index: int | None = None,
 ) -> Table:
     """Insert one entry through the shared batch preparation path."""
-    insert_aot_entries(
-        aot,
-        ({} if body is None else body,),
-        index=index,
-    )
+    insert_aot_entries(aot, (body,), index=index)
     return aot[-1 if index is None else index]
 
 

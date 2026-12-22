@@ -157,6 +157,52 @@ def test_detached_array_appends_a_copy_of_itself() -> None:
     assert tomlrt.dumps(doc) == "values = [2, [1]]\n"
 
 
+def test_detached_section_stores_a_copy_of_its_parent() -> None:
+    parent = Table.section({"a": 1})
+    parent["child"] = child = Table.section({"b": 2})
+    child["parent"] = parent
+    parent["a"] = 3
+    doc = Document()
+    doc["t"] = parent
+    assert tomlrt.dumps(doc) == td("""
+        [t]
+        a = 3
+
+        [t.child]
+        b = 2
+
+        [t.child.parent]
+        a = 1
+
+        [t.child.parent.child]
+        b = 2
+        """)
+
+
+def test_detached_inline_table_installs_a_copy_of_itself() -> None:
+    table = Table.inline({"a": 1})
+    table.install("p.q", table)["b"] = 2
+    doc = Document()
+    doc["t"] = table
+    assert tomlrt.dumps(doc) == "t = { a = 1, p = { q = { a = 1, b = 2 } } }\n"
+
+
+def test_detached_aot_appends_a_copy_of_itself() -> None:
+    rows = AoT([{"a": 1}])
+    rows.append({"old": rows})
+    doc = Document()
+    doc["rows"] = rows
+    assert tomlrt.dumps(doc) == td("""
+        [[rows]]
+        a = 1
+
+        [[rows]]
+
+        [[rows.old]]
+        a = 1
+        """)
+
+
 def test_factory_retains_identity_when_it_wraps_a_detached_ancestor() -> None:
     outer = Array([{"x": 1}])
     child = outer.table(0)
