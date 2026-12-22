@@ -12405,11 +12405,10 @@ def test_aot_append_past_first_entry_demotes_emptied_placeholder() -> None:
 # ---------------------------------------------------------------------------
 #
 # Appending to an AoT, or creating a new section, splices the new header
-# relative to its own target's position — via ``_parent_subtree_tail``
-# for AoT append and the document's stable section-spacing convention —
-# independent of how much unrelated content follows the target elsewhere
-# in the document. These tests pin correctness of those code paths;
-# performance is covered by ``benchmarks/bench_mutate.py``.
+# relative to its own target's position, independent of how much unrelated
+# content follows the target elsewhere in the document. These tests pin
+# correctness of those code paths; performance is covered by
+# ``benchmarks/test_bench_mutate.py``.
 
 
 def test_aot_append_before_nested_subtree_and_trailing_section() -> None:
@@ -13432,16 +13431,7 @@ def test_adopt_private_implicit_splices_before_head_when_host_body_empty() -> No
 
 
 def test_adopt_private_implicit_anchors_before_unrelated_later_header() -> None:
-    """``adopt_private_implicit`` anchored a rehomed headerless block at
-    ``_parent_subtree_tail(host)``. For a headerless ``host`` with no
-    direct-KV extent of its own (the document root, once some other
-    unrelated section already has content), that function walks the
-    *whole* physical subtree reachable via the ancestor-chain ref every
-    slot files on every ancestor — spanning the entire document, not
-    just ``host``'s own body. Anchoring there lands the rehomed block
-    after an unrelated later header's own content, silently
-    re-parenting it under that header on re-parse.
-    """
+    """Rehomed dotted keys join their host's body, ahead of later sections."""
     doc = tomlrt.loads(
         td("""
         a.b = 1
@@ -13715,10 +13705,9 @@ def test_overwrite_aot_entry_key_with_ancestor_aot_snapshots_first() -> None:
     assert _reparses(out) == doc.to_dict()
 
 
-def test_clear_mixed_implicit_section_unfiles_ancestor_dotted_kvs() -> None:
+def test_insert_beside_a_cleared_mixed_implicit_section() -> None:
     """Clearing a mixed implicit section whose last key is a child section
-    materialises its header and scrubs the departing dotted KVs from every
-    implicit ancestor so subsequent sibling inserts stay in the document."""
+    materialises its header, and later sibling inserts stay in the document."""
     doc = tomlrt.loads(
         td("""
         [x]
@@ -13963,9 +13952,8 @@ def test_detached_forward_declared_table_keeps_compact_section_spacing() -> None
         """)
 
 
-def test_clear_reordered_children_does_not_retain_departing_tail_header() -> None:
-    """Clearing a table whose dict key order differs from physical header
-    order must not retain a departing child header as its subtree tail."""
+def test_new_section_after_clearing_out_of_order_children() -> None:
+    """A cleared table takes a new section where its own header was."""
     # Implicit parent cleared (materialises [a]) then gets a new child section.
     doc = tomlrt.loads(
         td("""
@@ -14042,3 +14030,51 @@ def test_replace_a_section_with_a_popped_empty_aot() -> None:
     doc["b"] = doc.pop("a")
     assert doc.aot("b") == []
     assert tomlrt.dumps(doc) == "b = []\n"
+
+
+def test_new_section_follows_a_parent_declared_after_its_child() -> None:
+    doc = tomlrt.loads(
+        td("""
+        [tool.ruff.lint]
+        select = ["ALL"]
+
+        [tool]
+        name = "demo"
+
+        [project]
+        name = "x"
+        """)
+    )
+    doc["tool"]["mypy"] = Table.section({"strict": True})
+    assert tomlrt.dumps(doc) == td("""
+        [tool.ruff.lint]
+        select = ["ALL"]
+
+        [tool]
+        name = "demo"
+
+        [tool.mypy]
+        strict = true
+
+        [project]
+        name = "x"
+        """)
+
+
+def test_new_dotted_key_follows_adjacent_siblings() -> None:
+    doc = tomlrt.loads(
+        td("""
+        a.b.x = 1
+        a.c = 2
+        a.b.y = 3
+        z = 4
+        """)
+    )
+    doc["a"]["d"] = 9
+    assert tomlrt.dumps(doc) == td("""
+        a.b.x = 1
+        a.c = 2
+        a.b.y = 3
+        a.d = 9
+        z = 4
+        """)

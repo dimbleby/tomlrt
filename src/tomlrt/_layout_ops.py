@@ -10,8 +10,8 @@ Design notes:
   inserts splice a slot run at an explicit anchor.
 * Headed containers (``Document`` and ``SECTION``) maintain ``_body_tail``
   in O(1) from their contiguous body links.
-* Only headerless (``IMPLICIT_SECTION``) tables holding outer-hosted
-  dotted keys populate ``_dotted_kvs``, kept sorted by ``Slot._order``.
+* Everything else about a subtree's layout is found from the logical tree:
+  its headers, and the dotted keys that spell a headerless table.
 """
 
 from __future__ import annotations
@@ -23,11 +23,11 @@ import itertools
 import operator
 from collections import deque
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, TypeGuard
 
 from tomlrt import _array, _container
 from tomlrt._comment_text import _split_preamble
-from tomlrt._kind import _Kind, _Stale
+from tomlrt._kind import _Kind
 from tomlrt._list_ops import delete_runs, index_runs, replace_range, replacement_indices
 from tomlrt._scalar import SCALAR_TYPES
 from tomlrt._slots import (
@@ -216,8 +216,9 @@ def _binding_primary(parent: Container, key: str) -> Slot:
         assert header is not None
         return header
     assert _container._is_section(val)  # noqa: SLF001
-    if val._dotted_kvs:  # noqa: SLF001
-        return val._dotted_kvs[0]  # noqa: SLF001
+    first = min(_iter_dotted_kvs(val), key=_slot_order, default=None)
+    if first is not None:
+        return first
     return min(_iter_subtree_headers(val, first_per_aot=True), key=_slot_order)
 
 
@@ -250,8 +251,74 @@ def _iter_subtree_headers(
 
 
 def has_owned_headers(view: Container | AoT) -> bool:
-    """Whether the logical subtree contains a header, independent of splice anchors."""
+    """Whether the logical subtree contains a header."""
     return next(_iter_subtree_headers(view, first_per_aot=True), None) is not None
+
+
+def _iter_dotted_kvs(view: Container | AoT) -> Iterator[KVSlot]:
+    """Yield the KVs in an enclosing body that spell a headerless subtree."""
+    pending: list[Container | AoT] = [view]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, _array.AoT) or node._header is not None:  # noqa: SLF001
+            continue
+        yield from node._bindings.values()  # noqa: SLF001
+        if len(node._bindings) != len(node):  # noqa: SLF001
+            pending.extend(filter(_container._is_section, dict.values(node)))  # noqa: SLF001
+
+
+def dotted_kvs(view: Container) -> list[Slot]:
+    """The KVs in an enclosing body that spell ``view``, in doc-stream order."""
+    return sorted(_iter_dotted_kvs(view), key=_slot_order)
+
+
+def has_dotted_kvs(view: Container) -> bool:
+    """Whether any KV in an enclosing body spells ``view``."""
+    return next(_iter_dotted_kvs(view), None) is not None
+
+
+def _last_dotted_kv(view: Container) -> KVSlot | None:
+    """The KV of ``view``'s last dotted leaf, in key order."""
+    pending = [(view, reversed(dict.items(view)))]
+    while pending:
+        node, children = pending[-1]
+        for key, child in children:
+            kv = node._bindings.get(key)  # noqa: SLF001
+            if kv is not None:
+                return kv
+            if _container._is_section(child) and child._header is None:  # noqa: SLF001
+                pending.append((child, reversed(dict.items(child))))
+                break
+        else:
+            pending.pop()
+    return None
+
+
+def _last_headed(view: Container) -> Container | None:
+    """The last headed descendant of ``view`` in key order, or ``view`` itself."""
+    pending: list[tuple[Container | AoT, Iterator[Container | AoT]]] = [
+        (view, _child_views_reversed(view))
+    ]
+    while pending:
+        node, children = pending[-1]
+        child = next(children, None)
+        if child is not None:
+            pending.append((child, _child_views_reversed(child)))
+        elif isinstance(node, _array.AoT) or node._header is None:  # noqa: SLF001
+            pending.pop()
+        else:
+            return node
+    return None
+
+
+def _child_views_reversed(view: Container | AoT) -> Iterator[Container | AoT]:
+    """Yield structural children from the last, in key or entry order."""
+    if isinstance(view, _array.AoT):
+        yield from list.__reversed__(view)
+    elif len(view._bindings) != len(view):  # noqa: SLF001
+        for child in reversed(dict.values(view)):
+            if _container._is_section(child) or isinstance(child, _array.AoT):  # noqa: SLF001
+                yield child
 
 
 def binding_has_header(parent: Container, key: str) -> bool:
@@ -325,85 +392,6 @@ def _anchor_in_parent_direct_body(parent: Container, anchor_prev: Slot | None) -
 _slot_order = operator.attrgetter("_order")
 """The sort key of linked slots in doc-stream order."""
 
-_STALE_TAIL: Final = _Stale.TAIL
-
-
-def _note_header_chain(start: Container, header: StructuralHeaderSlot) -> None:
-    """Advance ``_tail_header`` along ``[start, ..., doc]`` if not stale."""
-    order = header._order  # noqa: SLF001
-    cur: Container | None = start
-    while cur is not None:
-        th = cur._tail_header  # noqa: SLF001
-        if th is not _STALE_TAIL and (th is None or th._order < order):  # noqa: SLF001
-            cur._tail_header = header  # noqa: SLF001
-        cur = cur._parent  # noqa: SLF001
-
-
-def _invalidate_tail_header_chain(start: Container) -> None:
-    """Mark ``_tail_header`` stale along ``[start, ..., doc]``."""
-    cur: Container | None = start
-    while cur is not None:
-        cur._tail_header = _STALE_TAIL  # noqa: SLF001
-        cur = cur._parent  # noqa: SLF001
-
-
-def _adjacent_surviving_tail_header(
-    c: Container, depth: int, departing_th: StructuralHeaderSlot, departing: set[int]
-) -> StructuralHeaderSlot | _Stale | None:
-    """Try an O(1) exact replacement for ``c._tail_header`` before ``departing_th``.
-
-    If a surviving child's ``_tail_header`` (or ``c._header``) has its
-    body ending immediately before ``departing_th``, no other header can
-    sit between them, so it is guaranteed to be the new maximum-order header.
-    """
-    prev = departing_th._prev  # noqa: SLF001
-    if prev is None:
-        return None
-    if isinstance(prev, KVSlot):
-        path = prev.host_path
-    else:
-        assert isinstance(prev, StructuralHeaderSlot)
-        path = prev.key_path
-    cand: StructuralHeaderSlot | _Stale | None = c._header  # noqa: SLF001
-    if len(path) > depth:
-        val = dict.get(c, path[depth])
-        if isinstance(val, _array.AoT) and val:
-            val = val[-1]
-        if not _container._is_section(val):  # noqa: SLF001
-            return _STALE_TAIL
-        cand = val._tail_header  # noqa: SLF001
-    if isinstance(cand, StructuralHeaderSlot) and id(cand) not in departing:
-        assert cand.container is not None
-        # A path can also name a sibling AoT entry. Prove identity at the seam.
-        if cand.container._body_tail is prev:  # noqa: SLF001
-            return cand
-    return _STALE_TAIL
-
-
-def _repair_tail_header_on_removal(
-    start: Container | None, departing: set[int]
-) -> None:
-    """Repair or invalidate ``_tail_header`` along ``[start, ..., doc]``."""
-    cur = start
-    depth = len(start._path) if start is not None else 0  # noqa: SLF001
-    while cur is not None:
-        th = cur._tail_header  # noqa: SLF001
-        if isinstance(th, StructuralHeaderSlot) and id(th) in departing:
-            cur._tail_header = _adjacent_surviving_tail_header(  # noqa: SLF001
-                cur, depth, th, departing
-            )
-        cur = cur._parent  # noqa: SLF001
-        depth -= 1
-
-
-def _resolve_tail_header(c: Container) -> StructuralHeaderSlot | None:
-    """Return the maximum-order header in ``c``'s subtree, caching if stale."""
-    th = c._tail_header  # noqa: SLF001
-    if th is _STALE_TAIL:
-        th = max(_iter_subtree_headers(c), key=_slot_order, default=None)
-        c._tail_header = th  # noqa: SLF001
-    return th
-
 
 def _advance_body_tail(host: Container, slot: KVSlot) -> None:
     """Advance ``host._body_tail`` when ``slot`` sits past it."""
@@ -424,89 +412,11 @@ def _repair_body_tail_on_unlink(host: Container, slot: KVSlot) -> None:
     )
 
 
-def _file_dotted_kv_ordered(c: Container, kv: KVSlot) -> None:
-    """File ``kv`` in doc order into implicit container ``c._dotted_kvs``."""
-    kvs = c._dotted_kvs  # noqa: SLF001
-    order = kv._order  # noqa: SLF001
-    if kvs is None:
-        c._dotted_kvs = [kv]  # noqa: SLF001
-    elif kvs[-1]._order < order:  # noqa: SLF001
-        kvs.append(kv)
-    else:
-        kvs.insert(bisect.bisect_left(kvs, order, key=_slot_order), kv)
-
-
-def _file_dotted_chain(host: Container, leaf: Container, kv: KVSlot) -> None:
-    """File ``kv`` into ``_dotted_kvs`` along ``(host, ..., leaf]``."""
-    cur: Container | None = leaf
-    while cur is not None and cur is not host:
-        _file_dotted_kv_ordered(cur, kv)
-        cur = cur._parent  # noqa: SLF001
-
-
-def _unfile_one_dotted_kv(c: Container, kv: KVSlot) -> None:
-    """Remove ``kv`` from implicit container ``c._dotted_kvs``."""
-    kvs = c._dotted_kvs  # noqa: SLF001
-    assert kvs is not None
-    if kvs[-1] is kv:
-        kvs.pop()
-    elif kvs[0] is kv:
-        kvs.pop(0)
-    else:
-        i = bisect.bisect_left(kvs, kv._order, key=_slot_order)  # noqa: SLF001
-        assert kvs[i] is kv, "dotted KV index is stale"
-        kvs.pop(i)
-    if not kvs:
-        c._dotted_kvs = None  # noqa: SLF001
-
-
-def _unfile_many_dotted_kvs(c: Container, removed: Sequence[KVSlot]) -> None:
-    """Remove doc-ordered ``removed`` from ``c._dotted_kvs`` in one pass."""
-    kvs = c._dotted_kvs  # noqa: SLF001
-    assert kvs is not None
-    if len(kvs) == len(removed):
-        c._dotted_kvs = None  # noqa: SLF001
-        return
-    positions: list[int] = []
-    i = 0
-    for kv in removed:
-        if kvs[i] is not kv:
-            i = bisect.bisect_left(kvs, kv._order, lo=i, key=_slot_order)  # noqa: SLF001
-        assert kvs[i] is kv, "dotted KV index is stale"
-        positions.append(i)
-        i += 1
-    delete_runs(kvs, index_runs(positions))
-
-
-def _unfile_dotted_above(c: Container, removed: Sequence[KVSlot]) -> Container:
-    """Unfile the departing KVs up to their common physical host."""
-    while c._dotted_kvs is not None:  # noqa: SLF001
-        if len(removed) == 1:
-            _unfile_one_dotted_kv(c, removed[0])
-        else:
-            _unfile_many_dotted_kvs(c, removed)
-        parent = c._host  # noqa: SLF001
-        assert isinstance(parent, _container.Container)
-        c = parent
-    return c
-
-
-def _resort_dotted_ancestors(start: Container, host: Container) -> None:
-    """Re-sort ``_dotted_kvs`` along ``(host, ..., start]`` after a reorder."""
-    cur: Container | None = start
-    while cur is not None and cur is not host:
-        assert cur._dotted_kvs is not None  # noqa: SLF001
-        cur._dotted_kvs.sort(key=_slot_order)  # noqa: SLF001
-        cur = cur._parent  # noqa: SLF001
-
-
 def _bind_own_header(c: Container, header: StructuralHeaderSlot) -> None:
     """Bind ``header`` as ``c``'s own physical header and empty-body anchor."""
     header.container = c
     c._header = header  # noqa: SLF001
-    c._dotted_kvs = None  # noqa: SLF001
     c._body_tail = header  # noqa: SLF001
-    _note_header_chain(c, header)
 
 
 def ensure_implicit_chain(
@@ -679,10 +589,10 @@ def append_direct_kv(
 ) -> PromotedHeader | None:
     """Append a fresh direct (non-dotted) KV to ``c``.
 
-    Updates ``c._bindings`` / ``_body_tail`` (or implicit ``_dotted_kvs``).
+    Updates ``c._bindings`` and its host's ``_body_tail``.
     """
     if c._kind is _Kind.IMPLICIT_SECTION:  # noqa: SLF001
-        if not c._dotted_kvs and not reinstall_as_dotted:  # noqa: SLF001
+        if not reinstall_as_dotted and not has_dotted_kvs(c):
             return _synthesise_header_then_insert_kv(c, key, value)
         names = [key]
         host = _nearest_header_host(c, names)
@@ -798,12 +708,9 @@ def _materialise_empty_inline_table(
         leading="",
     )
     _replace_primary_in_place(kv, primary, doc)
-    _file_dotted_chain(host, parent, kv)
     parent._bindings[key_path[-1]] = kv  # noqa: SLF001
 
     c._bindings.clear()  # noqa: SLF001
-    c._dotted_kvs = None  # noqa: SLF001
-    c._tail_header = None  # noqa: SLF001
     c._inline = True  # noqa: SLF001
     c._value = val  # noqa: SLF001
 
@@ -832,24 +739,14 @@ def _root_orphan_subtree(
 
     if outer:
         orphan._body_tail = outer[-1]  # noqa: SLF001
-        for anc in chain[1:]:
-            anc._dotted_kvs = list(outer)  # noqa: SLF001
         if isinstance(val, _array.AoT):
             parent._bindings[path[-1]] = outer[0]  # noqa: SLF001
-    if isinstance(val, _array.AoT):
-        tail = val[-1]._tail_header if val else None  # noqa: SLF001
-    else:
-        tail = val._tail_header  # noqa: SLF001
-    if tail is not None:
-        for anc in chain:
-            anc._tail_header = tail  # noqa: SLF001
 
 
 def _unlink_direct_kv(parent: Container, key: str, kv: KVSlot, doc: Document) -> None:
     """Unbind and unlink a single direct-KV slot from ``parent``."""
     del parent._bindings[key]  # noqa: SLF001
-    host = _unfile_dotted_above(parent, (kv,))
-    _repair_body_tail_on_unlink(host, kv)
+    _repair_body_tail_on_unlink(_nearest_header_host(parent), kv)
     unlink_slot(kv, doc)
 
 
@@ -897,26 +794,17 @@ def _unlink_keys(c: Container, keys: Sequence[str], *, materialise_empty: bool) 
 
     plans: list[tuple[TomlInput, list[Slot]]] = []
     slots: list[Slot] = []
-    outer_kvs: list[KVSlot] = []
     for key in keys:
         value = dict.__getitem__(c, key)  # raises KeyError if absent
-        child_slots: list[Slot]
         kv = c._bindings.get(key)  # noqa: SLF001
-        if kv is not None:
-            child_slots = [kv]
-            outer_kvs.append(kv)
-        else:
-            child_slots = owned_slots(value)
-            if isinstance(value, _container.Container) and value._dotted_kvs:  # noqa: SLF001
-                outer_kvs.extend(value._dotted_kvs)  # noqa: SLF001
+        child_slots: list[Slot] = owned_slots(value) if kv is None else [kv]
         plans.append((value, child_slots))
         slots.extend(child_slots)
     if len(plans) > 1:
         slots.sort(key=_slot_order)
-        outer_kvs.sort(key=_slot_order)
 
-    # Materialising an empty table replaces its dotted index.
-    outer_host = _unfile_dotted_above(c, outer_kvs) if outer_kvs else None
+    # Materialising an empty table can give it a header of its own.
+    outer_host = _nearest_header_host(c)
     if will_materialise:
         primary = plans[-1][1][0]
         if isinstance(primary, KVSlot):
@@ -927,22 +815,10 @@ def _unlink_keys(c: Container, keys: Sequence[str], *, materialise_empty: bool) 
     for key in keys:
         c._bindings.pop(key, None)  # noqa: SLF001
 
-    departing_headers = {id(s) for s in slots if isinstance(s, StructuralHeaderSlot)}
-    if clear_all:
-        c._tail_header = c._header  # noqa: SLF001
-        if departing_headers:
-            _repair_tail_header_on_removal(c._parent, departing_headers)  # noqa: SLF001
-    elif departing_headers:
-        _repair_tail_header_on_removal(c, departing_headers)
-
     # Unlinking the document head strips leading blanks from its successor.
     # Work backwards so only a surviving slot can be promoted and changed.
     for slot in reversed(slots):
-        if (
-            outer_host is not None
-            and isinstance(slot, KVSlot)
-            and slot.host_path == outer_kvs[0].host_path
-        ):
+        if isinstance(slot, KVSlot):
             _repair_body_tail_on_unlink(outer_host, slot)
         unlink_slot(slot, doc)
 
@@ -967,13 +843,7 @@ def _transplant_to_orphan(
     orphan._section_blank_separated = source._section_blank_separated  # noqa: SLF001
     orphan._detached_root = val  # noqa: SLF001
     path = val._path  # noqa: SLF001
-    outer: Sequence[KVSlot]
-    if isinstance(val, _container.Container):
-        outer = val._dotted_kvs or ()  # noqa: SLF001
-    elif slots and isinstance(slots[0], KVSlot):
-        outer = (slots[0],)
-    else:
-        outer = ()
+    outer = [s for s in slots if _spells_own_key(s, len(path))]
     if outer:
         for slot in outer:
             if slot.host_path:
@@ -1189,11 +1059,15 @@ def install_dotted_kv_slot(
     assert len(leaf_keypath) >= 2
     doc = host._attached_doc  # noqa: SLF001
 
-    body_tail = (
-        leaf_parent._dotted_kvs[-1]  # noqa: SLF001
-        if leaf_parent._dotted_kvs  # noqa: SLF001
-        else host._body_tail  # noqa: SLF001
-    )
+    # As in `_child_header_anchor`, pass our keys that directly follow.
+    anchor = _last_dotted_kv(leaf_parent) or host._body_tail  # noqa: SLF001
+    prefix = leaf_keypath[:-1]
+    while (
+        anchor is not None
+        and isinstance(following := anchor._next, KVSlot)  # noqa: SLF001
+        and following.key_path[: len(prefix)] == prefix
+    ):
+        anchor = following
 
     new_slot = _new_kv_slot(
         host_path=host._path,  # noqa: SLF001
@@ -1207,10 +1081,9 @@ def install_dotted_kv_slot(
 
     _splice_body_slot(
         new_slot,
-        anchor_body_tail=body_tail,
+        anchor_body_tail=anchor,
         doc=doc,
     )
-    _file_dotted_chain(host, leaf_parent, new_slot)
     leaf_parent._bindings[leaf_keypath[-1]] = new_slot  # noqa: SLF001
     _advance_body_tail(host, new_slot)
 
@@ -1236,13 +1109,12 @@ def _synthesise_header_then_insert_kv(
         insert_before(anchor_slot, header_slot, doc)
         _retarget_separator(anchor_slot, _build_section_leading(doc))
     else:
-        host_tail = _nearest_header_host_tail(c)
         header_slot = synthetic_header(
             c._path,  # noqa: SLF001
             _build_section_leading(doc),
             doc._newline,  # noqa: SLF001
         )
-        _splice_block_after([header_slot], host_tail, doc)
+        _splice_block_after([header_slot], _child_header_anchor(c), doc)
         if isinstance(header_slot._prev, StructuralHeaderSlot):  # noqa: SLF001
             header_slot.leading = ""
 
@@ -1291,36 +1163,32 @@ def _ensure_leading_blank_line(slot: Slot, doc: Document) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _parent_subtree_tail(parent: Container) -> Slot | None:
-    """Return the last slot in ``parent``'s physical subtree."""
-    if isinstance(parent, _container.Document):
-        return parent._tail  # noqa: SLF001
-    last_header = _resolve_tail_header(parent)
-    best: Slot | None = None
-    if last_header is not None:
-        assert last_header.container is not None
-        best = last_header.container._body_tail  # noqa: SLF001
-    if parent._dotted_kvs and (  # noqa: SLF001
-        best is None or parent._dotted_kvs[-1]._order > best._order  # noqa: SLF001
-    ):
-        best = parent._dotted_kvs[-1]  # noqa: SLF001
-    return best
-
-
-def _nearest_header_host_tail(c: Container) -> Slot | None:
-    """Return the subtree tail of ``c``'s nearest header-bearing host."""
-    return _parent_subtree_tail(_nearest_header_host(c))
-
-
 def _child_header_anchor(parent: Container) -> Slot | None:
     """Return a safe anchor for a new header-backed child of ``parent``."""
-    anchor = _parent_subtree_tail(parent)
-    if anchor is None:
-        return _nearest_header_host_tail(parent)
-    if isinstance(anchor._next, KVSlot):  # noqa: SLF001
-        # A dotted subtree can end in the middle of its host's body.
-        return _nearest_header_host(parent)._body_tail  # noqa: SLF001
-    return anchor
+    if isinstance(parent, _container.Document):
+        return parent._tail  # noqa: SLF001
+    last = _last_headed(parent)
+    if last is None:
+        host = _nearest_header_host(parent)
+        if has_dotted_kvs(parent):
+            return host._body_tail  # noqa: SLF001
+        return _child_header_anchor(host)
+    tail = _block_tail(last)
+    # Key order need not match file order: pass our blocks that directly follow.
+    while (
+        isinstance(header := tail._next, StructuralHeaderSlot)  # noqa: SLF001
+        and header.container is not None
+        and hosts_site(parent, header.container)
+    ):
+        tail = _block_tail(header.container)
+    return tail
+
+
+def _block_tail(headed: Container) -> Slot:
+    """The last slot of a headed table's own block."""
+    tail = headed._body_tail  # noqa: SLF001
+    assert tail is not None
+    return tail
 
 
 def _splice_block_after(slots: list[Slot], anchor: Slot | None, doc: Document) -> None:
@@ -1354,7 +1222,6 @@ def _maybe_demote_synthetic_empty_header(parent: Container) -> None:
     if successor is None or isinstance(successor, KVSlot):
         return
     doc = parent._attached_doc  # noqa: SLF001
-    _repair_tail_header_on_removal(parent, {id(header)})
     unlink_slot(header, doc, strip_new_head_leading=True)
     _strip_leading_blank_lines(successor)
     successor.leading = header.leading + successor.leading
@@ -1710,27 +1577,14 @@ def owned_slots(view: Container | AoT) -> list[Slot]:
         assert view._layout_root is not None  # noqa: SLF001
         placeholder = _empty_aot_placeholder_slot(view)
         return [] if placeholder is None else [placeholder]
-    headers = sorted(_iter_subtree_headers(view), key=_slot_order)
-    dotted = (
-        view._dotted_kvs  # noqa: SLF001
-        if isinstance(view, _container.Container) and view._dotted_kvs  # noqa: SLF001
-        else None
-    )
     owned: list[Slot] = []
-    if dotted is None:
-        for h in headers:
-            _expand_header_run(h, owned)
-        return owned
-    i = 0
-    n_dotted = len(dotted)
-    for h in headers:
-        h_order = h._order  # noqa: SLF001
-        while i < n_dotted and dotted[i]._order < h_order:  # noqa: SLF001
-            owned.append(dotted[i])
-            i += 1
-        _expand_header_run(h, owned)
-    if i < n_dotted:
-        owned.extend(dotted[i:])
+    for slot in sorted(
+        (*_iter_dotted_kvs(view), *_iter_subtree_headers(view)), key=_slot_order
+    ):
+        if isinstance(slot, StructuralHeaderSlot):
+            _expand_header_run(slot, owned)
+        else:
+            owned.append(slot)
     return owned
 
 
@@ -1854,19 +1708,9 @@ def _release_private_binding(value: Container | AoT) -> None:
     node: Container | None = parent
     while node is not None:
         node._bindings.clear()  # noqa: SLF001
-        node._dotted_kvs = None  # noqa: SLF001
         node._body_tail = None  # noqa: SLF001
-        node._tail_header = None  # noqa: SLF001
         node = node._parent  # noqa: SLF001
     value._host = None  # noqa: SLF001
-
-
-def _note_moved_headers(dest_parent: Container, slots: list[Slot]) -> None:
-    """Propagate the last header in ``slots`` up ``dest_parent``'s chain."""
-    for slot in reversed(slots):
-        if isinstance(slot, StructuralHeaderSlot):
-            _note_header_chain(dest_parent, slot)
-            return
 
 
 def adopt_private_block(
@@ -1884,7 +1728,6 @@ def adopt_private_block(
     assert isinstance(first, StructuralHeaderSlot)
     _retarget_separator(first, _build_section_leading(doc))
     _splice_block_after(slots, _child_header_anchor(dest_parent), doc)
-    _note_moved_headers(dest_parent, slots)
     dict.__setitem__(dest_parent, key, value)
     _maybe_demote_synthetic_empty_header(dest_parent)
 
@@ -1938,10 +1781,8 @@ def adopt_private_implicit(
         host_path=host_path,
     )
     slots = _splice_implicit_run(dest_parent, host, slots)
-    _note_moved_headers(dest_parent, slots)
     for s in slots:
         if isinstance(s, KVSlot) and s.host_path == host_path:
-            _file_dotted_chain(host, dest_parent, s)
             _advance_body_tail(host, s)
     dict.__setitem__(dest_parent, key, value)
 
@@ -1960,14 +1801,9 @@ def clone_implicit_section(dest_parent: Container, key: str, source: Container) 
     _build_cloned_views(host, slots)
 
 
-def _spells_own_key(slot: Slot, depth: int) -> bool:
+def _spells_own_key(slot: Slot, depth: int) -> TypeGuard[KVSlot]:
     """Whether a subtree slot is a dotted KV hosted above its root."""
     return isinstance(slot, KVSlot) and len(slot.host_path) < depth
-
-
-def implicit_body_slots(container: Container) -> list[Slot]:
-    """Outer-hosted dotted KVs owned by an implicit section, in source order."""
-    return list(container._dotted_kvs or ())  # noqa: SLF001
 
 
 def split_subtree_slots(
@@ -2143,7 +1979,8 @@ def attach_section_at(
 def _aot_append_anchor(aot: AoT) -> Slot | None:
     """Return the anchor for a newly-appended ``[[path]]`` entry."""
     if list.__len__(aot):
-        return _parent_subtree_tail(aot[-1])
+        # A straggler left behind would join the new entry, so be exact.
+        return owned_slots(aot[-1])[-1]
     parent = aot._host  # noqa: SLF001
     assert parent is not None, "attached AoT must have a parent"
     return _child_header_anchor(parent)
@@ -2169,16 +2006,7 @@ def remove_aot_entries(aot: AoT, indices: Iterable[int]) -> list[Table]:
 def _orphan_aot_entries(aot: AoT, entries: Sequence[Table]) -> None:
     """Detach doc-ordered entries intact, leaving logical list edits to the caller."""
     doc = aot._attached_doc  # noqa: SLF001
-    parent = aot._host  # noqa: SLF001
-    assert parent is not None
     plans = [(entry, owned_slots(entry)) for entry in entries]
-    departing_headers = {
-        id(slot)
-        for _, owned in plans
-        for slot in owned
-        if isinstance(slot, StructuralHeaderSlot)
-    }
-    _repair_tail_header_on_removal(parent, departing_headers)
     for _, owned in reversed(plans):
         for slot in reversed(owned):
             unlink_slot(slot, doc)
@@ -2505,7 +2333,6 @@ def _install_entry(
         if original_header is not None:
             original_header.container = None
             slots.remove(original_header)
-        table._tail_header = None  # noqa: SLF001
     else:
         dict.clear(table)
     table._wire(layout_root=doc, parent=aot, name=aot._name)  # noqa: SLF001
@@ -2519,7 +2346,6 @@ def _install_entry(
     if slots:
         ordered = _aot_entry_body(slots, None, path)
         _splice_block_after(ordered, header, doc)
-        _note_moved_headers(table, ordered)
         cur = header._next  # noqa: SLF001
         while isinstance(cur, KVSlot) and cur.host_path == path:
             table._body_tail = cur  # noqa: SLF001
@@ -2646,9 +2472,6 @@ def renormalise_aot_order(aot: AoT, new_logical_order: Sequence[Table]) -> None:
     for anchor, placements in groups.items():
         _place_blocks(doc, anchor, placements)
     _terminate_unless_tail(old_tail, doc)
-    parent = aot._host  # noqa: SLF001
-    assert parent is not None
-    _invalidate_tail_header_chain(parent)
 
     # Reflect the new order in the AoT's own list view.
     list.__setitem__(aot, slice(None), new_logical_order)
@@ -2742,9 +2565,6 @@ def _move_slots_to_anchor(
         if host is not None:
             assert isinstance(tail, KVSlot)
             _advance_body_tail(host, tail)
-            _resort_dotted_ancestors(parent, host)
-        else:
-            _invalidate_tail_header_chain(parent)
 
     leading = saved_leading
     if "#" in saved_leading or "#" in head.leading:
@@ -2783,7 +2603,7 @@ def _sort_anchor(doc: Document, c: Container, slots: list[Slot]) -> Slot | None:
     """Find the surviving predecessor after cutting the sorted container."""
     first = slots[0]
     anchor = first._prev  # noqa: SLF001
-    dotted = c._dotted_kvs  # noqa: SLF001
+    dotted = dotted_kvs(c)
     if not dotted:
         return anchor
 
@@ -2852,10 +2672,8 @@ def sort_container(
             pure_leaves.append(k)
         else:
             child = c[k]
-            if isinstance(child, _container.Container) and child._dotted_kvs:  # noqa: SLF001
-                group = (
-                    pure_leaves if _resolve_tail_header(child) is None else mixed_keys
-                )
+            if isinstance(child, _container.Container) and has_dotted_kvs(child):
+                group = pure_leaves if not has_owned_headers(child) else mixed_keys
                 group.append(k)
             else:
                 pure_sections.append(k)
@@ -2925,8 +2743,6 @@ def sort_container(
 
     _place_blocks(doc, anchor_prev, placements)
     _terminate_unless_tail(old_tail, doc)
-    if sections:
-        _invalidate_tail_header_chain(c)
     if leaves:
         host = _nearest_header_host(c)
         last_leaf = next(
@@ -2940,7 +2756,6 @@ def sort_container(
             and last_leaf._next.host_path == host._path  # noqa: SLF001
         ):
             host._body_tail = last_leaf  # noqa: SLF001
-        _resort_dotted_ancestors(c, host)
     return new_key_order
 
 

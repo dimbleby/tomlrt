@@ -197,7 +197,7 @@ them. Read roughly in this order:
   keys cannot extend an explicitly defined table / AoT, inline-
   table local key rules). Structural checks use the views being built,
   not a separate namespace: headers identify explicit tables,
-  `_dotted_kvs` identifies dotted declarations in headerless tables,
+  `has_dotted_kvs` identifies dotted declarations in headerless tables,
   and each new AoT entry opens a fresh scope. Only a forbidden dotted
   prefix needs a suffix lookup to preserve terminal-conflict diagnostic
   precedence. Separate from `_typecheck.py`, which is the runtime
@@ -218,9 +218,9 @@ them. Read roughly in this order:
   Serialization consumes synthesized or extracted slot runs directly;
   only document construction builds logical views over them.
 - **`_layout_ops.py`** — section-side mutation primitives: insert
-  / delete / sort on the doc-stream linked list; `_bindings`,
-  `_body_tail`, and implicit `_dotted_kvs` bookkeeping; KV / section /
-  AoT-entry append; subtree rehome.
+  / delete / sort on the doc-stream linked list; `_bindings` and
+  `_body_tail` bookkeeping; KV / section / AoT-entry append; subtree
+  rehome.
   Header-bearing sections and whole AoTs share `clone_headered_layout`:
   clone the whole slot run, splice once, then build beneath the destination
   parent. `_build_cloned_views` also serves implicit-section and entry copies.
@@ -251,19 +251,19 @@ them. Read roughly in this order:
   Internal hot-path conventions:
   - **Headed containers (`Document`, `SECTION`)** maintain `_body_tail`
     in O(1) directly from contiguous body links (`_advance_body_tail` /
-    `_repair_body_tail_on_unlink`) and carry no `_dotted_kvs`.
-  - **Implicit containers (`IMPLICIT_SECTION`)** with outer-hosted dotted
-    keys maintain `_dotted_kvs` sorted by `Slot._order` (`None` when
-    empty or headed).
+    `_repair_body_tail_on_unlink`).
+  - **Implicit containers (`IMPLICIT_SECTION`)** store nothing about their
+    layout. `_iter_dotted_kvs` finds the dotted keys that spell one, in an
+    enclosing body, by descending through its headerless children.
   - **Container sorting is region-local** and keeps leaf / dotted-KV
     blocks before structural section / AoT blocks so re-parsing cannot
     change ownership. `key` / `reverse` apply within those partitions.
     Group owned slots by child key in physical insertion order. Within each
     partition, mixed keys exchange positional separators only with other mixed keys.
-  - **Subtree tail lookup (`_parent_subtree_tail`)** reads
-    `Container._tail_header` in O(1), kept exact on insert in O(depth),
-    repaired in O(1) on adjacent removal, and marked stale for one-time
-    lazy recomputation on scattered removal or reorder.
+  - **Child header placement (`_child_header_anchor`)** descends to the last
+    headed child in key order. Key order need not match file order, so it
+    then passes the parent's blocks that directly follow; those beyond a
+    foreign block are not sought. A new dotted key is placed likewise.
 - **`_inline_ops.py`** — inline-table mutation primitives. Inline
   tables are decoupled from the doc-stream linked list: a top-
   level inline table is one `KVSlot` whose `value` is an
@@ -331,9 +331,9 @@ them. Read roughly in this order:
 ### Logical views
 
 - **`_container.py`** — `Container` (the abstract base, a `dict`
-  subclass), `Document`, and `Table`. Holds `_bindings`, `_dotted_kvs`,
-  `_name`, `_host`, `_layout_root`, `_body_tail`, `_tail_header`,
-  `_value`, `_header`, `_inline`. Exposes `_wire(layout_root=, parent=, name=)` — every
+  subclass), `Document`, and `Table`. Holds `_bindings`,
+  `_name`, `_host`, `_layout_root`, `_body_tail`, `_value`, `_header`,
+  `_inline`. Exposes `_wire(layout_root=, parent=, name=)` — every
   container construction site goes through it for the three common
   attachment fields; flavour-specific bits (`_inline`, `_value`,
   `_header`, `_body_tail`) stay explicit at the call site so the
@@ -448,10 +448,7 @@ wrong.
 - **`Container._bindings[k]`** names only the exact leaf KV for `k`,
   including inline values and empty-AoT placeholders. Structural headers
   are discovered from the logical tree via `_iter_subtree_headers` and
-  `owned_slots`. Headed containers (`Document` and `SECTION`) never
-  carry `_dotted_kvs`; only `IMPLICIT_SECTION` tables with outer-hosted
-  dotted keys populate `_dotted_kvs` (sorted by `Slot._order`, `None`
-  when empty).
+  `owned_slots`.
 - **`Container._body_tail`** on a headed container is the last KV in
   its contiguous direct body, or `_header` when empty (`None` on an
   empty `Document` or non-host implicit table). Because a headed
@@ -639,7 +636,7 @@ of any public API.
   storing a slot's local key — the slot and its container already
   determine that key.
 - Scanning the slot stream for a body anchor instead of reading
-  `_body_tail` through `_last_body_kv` (or `_dotted_kvs[-1]` on an
+  `_body_tail` through `_last_body_kv` (or `_last_dotted_kv` on an
   implicit table).
 - "Fixing" formatting differences in the writer's output without
   adding a round-trip test that proves it.

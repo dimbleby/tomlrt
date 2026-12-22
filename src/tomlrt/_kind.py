@@ -43,10 +43,4 @@ class _Kind(Enum):
     INLINE_DOTTED_INNER = auto()
 
 
-class _Stale(Enum):
-    """Typed sentinel marking a container's ``_tail_header`` for recomputation."""
-
-    TAIL = auto()
-
-
-__all__ = ["_Kind", "_Stale"]
+__all__ = ["_Kind"]
