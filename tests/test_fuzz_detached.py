@@ -49,7 +49,6 @@ from _helpers import (
 )
 from tomlrt import AoT, Array, Table
 from tomlrt._container import Container, _is_section
-from tomlrt._slots import StructuralHeaderSlot
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -143,19 +142,9 @@ def foreign_refs(doc: Document) -> list[tuple[tuple[str, ...], Slot]]:
             foreign.append((c._path, c._header))  # noqa: SLF001
         if c._body_tail is not None and id(c._body_tail) not in in_chain:  # noqa: SLF001
             foreign.append((c._path, c._body_tail))  # noqa: SLF001
-        if (
-            isinstance(c._tail_header, StructuralHeaderSlot)  # noqa: SLF001
-            and id(c._tail_header) not in in_chain  # noqa: SLF001
-        ):
-            foreign.append((c._path, c._tail_header))  # noqa: SLF001
         foreign.extend(
             (c._path, slot)  # noqa: SLF001
             for slot in c._bindings.values()  # noqa: SLF001
-            if id(slot) not in in_chain
-        )
-        foreign.extend(
-            (c._path, slot)  # noqa: SLF001
-            for slot in c._dotted_kvs or ()  # noqa: SLF001
             if id(slot) not in in_chain
         )
     return foreign

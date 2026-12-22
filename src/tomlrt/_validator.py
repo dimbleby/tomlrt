@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from tomlrt._array import AoT
 from tomlrt._container import Table
+from tomlrt._layout_ops import has_dotted_kvs
 
 if TYPE_CHECKING:
     from typing import Protocol
@@ -39,7 +40,7 @@ def check_header(
         )
     # During parsing a headerless table can acquire dotted KVs only
     # through a dotted declaration, which seals it against its own header.
-    elif current._dotted_kvs:  # noqa: SLF001
+    elif has_dotted_kvs(current):
         joined = ".".join(path)
         msg = f"cannot define {joined!r} as a table: already created via dotted keys"
     elif is_aot:

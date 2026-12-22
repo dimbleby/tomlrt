@@ -15,8 +15,6 @@ from tomlrt._container import Container, Table, _reorder_dict_storage
 from tomlrt._layout_ops import (
     _bind_aot,
     _clone_entry_slots,
-    _file_dotted_kv_ordered,
-    _note_header_chain,
     extract_subtree_slots,
     owned_slots,
 )
@@ -115,8 +113,6 @@ def _apply_header(
     slot.container = table
     table._header = slot  # noqa: SLF001
     table._body_tail = slot  # noqa: SLF001
-    table._dotted_kvs = None  # noqa: SLF001
-    _note_header_chain(table, slot)
     return table
 
 
@@ -191,7 +187,7 @@ def _apply_kv(
 def _walk_dotted_kv(
     slot: KVSlot, target: Container, error: ErrorBuilder | None, at: int
 ) -> Container:
-    """Resolve and record dotted intermediates of a dotted KV's binding."""
+    """Resolve or create the tables that a dotted KV's prefix names."""
     path = slot.key_path
     for depth, name in enumerate(path[:-1], 1):
         child = target.get(name)
@@ -208,12 +204,6 @@ def _walk_dotted_kv(
                 msg = f"key {joined!r} already defined as a value"
                 raise error(msg, at=at)
         assert isinstance(child, Table)
-        if error is None:
-            _file_dotted_kv_ordered(child, slot)
-        elif child._dotted_kvs is None:  # noqa: SLF001
-            child._dotted_kvs = [slot]  # noqa: SLF001
-        else:
-            child._dotted_kvs.append(slot)  # noqa: SLF001
         target = child
     return target
 

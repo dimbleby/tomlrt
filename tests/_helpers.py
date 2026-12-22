@@ -39,7 +39,6 @@ import tomli
 import tomlrt
 from tomlrt import AoT, Array, Table
 from tomlrt._container import _is_section
-from tomlrt._layout_ops import _STALE_TAIL, _iter_subtree_headers
 from tomlrt._slots import KVSlot, StructuralHeaderSlot
 
 if TYPE_CHECKING:
@@ -233,7 +232,7 @@ def _expected_body_tail(c: Container, doc: Document, slots: list[Slot]) -> Slot 
 
 
 def check_view_caches(doc: Document, ctx: str) -> None:
-    """Assert every container's header, body tail, bindings, and dotted KVs match."""
+    """Assert every container's header, body tail and bindings match."""
     slots = _chain(doc)
     pos = {id(s): i for i, s in enumerate(slots)}
     containers = _containers(doc)
@@ -254,7 +253,6 @@ def check_view_caches(doc: Document, ctx: str) -> None:
         else:
             governing_header[id(slot)] = cur_header
 
-    expected_dotted: dict[int, list[KVSlot]] = {}
     bound_kvs: set[int] = set()
 
     for c in containers:
@@ -268,34 +266,11 @@ def check_view_caches(doc: Document, ctx: str) -> None:
             assert own_header.is_aot == isinstance(c._host, AoT), (  # noqa: SLF001
                 f"{where}: _header.is_aot disagrees with _host"
             )
-            assert c._dotted_kvs is None, (  # noqa: SLF001
-                f"{where}: headed container should not carry _dotted_kvs"
-            )
 
         want_tail = _expected_body_tail(c, doc, slots)
         assert c._body_tail is want_tail, (  # noqa: SLF001
             f"{where}: _body_tail is stale (got {c._body_tail!r}, want {want_tail!r})"  # noqa: SLF001
         )
-        if c._tail_header is not _STALE_TAIL:  # noqa: SLF001
-            want_th = max(
-                _iter_subtree_headers(c),
-                key=lambda s: pos[id(s)],
-                default=None,
-            )
-            assert c._tail_header is want_th, (  # noqa: SLF001
-                f"{where}: _tail_header is stale "
-                f"(got {c._tail_header!r}, want {want_th!r})"  # noqa: SLF001
-            )
-
-        if c._dotted_kvs is not None:  # noqa: SLF001
-            assert c._dotted_kvs, f"{where}: empty _dotted_kvs list should be None"  # noqa: SLF001
-            assert len({id(s) for s in c._dotted_kvs}) == len(c._dotted_kvs), (  # noqa: SLF001
-                f"{where}: duplicate slot in _dotted_kvs"
-            )
-            for kv in c._dotted_kvs:  # noqa: SLF001
-                assert id(kv) in pos, f"{where}: _dotted_kvs names a slot off the chain"
-            order = [pos[id(kv)] for kv in c._dotted_kvs]  # noqa: SLF001
-            assert order == sorted(order), f"{where}: _dotted_kvs is not in doc order"
 
         expected_leaf_keys = {
             k
@@ -318,7 +293,6 @@ def check_view_caches(doc: Document, ctx: str) -> None:
             bound_kvs.add(id(kv))
             cur: Container | None = c
             while cur is not None and cur._path != kv.host_path:  # noqa: SLF001
-                expected_dotted.setdefault(id(cur), []).append(kv)
                 cur = cur._parent  # noqa: SLF001
             assert cur is not None, f"{where}: kv.host_path not an ancestor"
             assert governing_header[id(kv)] is cur._header, (  # noqa: SLF001
@@ -330,8 +304,3 @@ def check_view_caches(doc: Document, ctx: str) -> None:
             assert id(slot) in bound_kvs, (
                 f"{ctx}: KVSlot {slot.host_path + slot.key_path} missing from _bindings"
             )
-
-    for c in containers:
-        want = sorted(expected_dotted.get(id(c), []), key=lambda s: pos[id(s)])
-        got = c._dotted_kvs or []  # noqa: SLF001
-        assert got == want, f"{ctx}: {c._path}: _dotted_kvs mismatch"  # noqa: SLF001

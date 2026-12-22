@@ -2,8 +2,8 @@
 
 `Container(dict)` backs `Document` and `Table`. Dict storage is built in
 doc-stream first-occurrence order, from which later edits can depart.
-Mutations update the slot stream through `_bindings`, `_header`,
-`_body_tail`, and `_dotted_kvs`.
+Mutations update the slot stream through `_bindings`, `_header`, and
+`_body_tail`.
 """
 
 from __future__ import annotations
@@ -101,7 +101,6 @@ if TYPE_CHECKING:
     from _typeshed import SupportsKeysAndGetItem, SupportsRichComparison
 
     from tomlrt._format import FormatOptions
-    from tomlrt._kind import _Stale
     from tomlrt._layout_ops import _SourceCapture
     from tomlrt._slots import KVSlot, Slot, StructuralHeaderSlot
     from tomlrt._values import Scalar, Value
@@ -116,21 +115,18 @@ class Container(_View, dict[str, Any]):
     """Dict-typed base for `Document` and `Table` views.
 
     Reads are pure dict operations. Section mutations use `_bindings`,
-    `_header`, `_body_tail` (for headed containers), and `_dotted_kvs`
-    (only for implicit tables holding outer-hosted dotted keys). Inline
-    tables mutate the backing `InlineTableValue` in `_value`.
+    `_header`, and, for headed containers, `_body_tail`. Inline tables
+    mutate the backing `InlineTableValue` in `_value`.
     """
 
     __slots__ = (
         "_bindings",
         "_body_tail",
-        "_dotted_kvs",
         "_header",
         "_host",
         "_inline",
         "_layout_root",
         "_name",
-        "_tail_header",
         "_value",
     )
 
@@ -152,10 +148,8 @@ class Container(_View, dict[str, Any]):
         self._inline = False
         self._host: Array | AoT | Container | None = None
         self._bindings: dict[str, KVSlot] = {}
-        self._dotted_kvs: list[KVSlot] | None = None
         self._header: StructuralHeaderSlot | None = None
         self._body_tail: Slot | None = None
-        self._tail_header: StructuralHeaderSlot | _Stale | None = None
         self._value: InlineTableValue | None = None
 
     @property
@@ -388,7 +382,7 @@ class Container(_View, dict[str, Any]):
         if not implicit:
             yield _layout_ops.owned_slots(self), True
             return
-        yield _layout_ops.implicit_body_slots(self), False
+        yield _layout_ops.dotted_kvs(self), False
         pending: list[Container] = [self]
         while pending:
             for child in pending.pop().values():

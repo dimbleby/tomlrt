@@ -45,9 +45,8 @@ or readable code. The goal is the cleanest design, not merely the smallest diff.
 4. Check architectural invariants:
    - The linked slot stream remains the source of physical order; post-parse
      splices use the established layout operations.
-   - `_bindings`, `_dotted_kvs`, `_body_tail`, `_tail_header`, header
-     `container` links, order keys, AoT entry identity, and view attachment
-     state remain synchronized.
+   - `_bindings`, `_body_tail`, header `container` links, order keys, AoT
+     entry identity, and view attachment state remain synchronized.
    - Comma-value boundary ownership is handled by `Boundary` and shared comma
      operations, not duplicated in flavour-specific code.
    - Input validation remains at public boundaries without repeated internal

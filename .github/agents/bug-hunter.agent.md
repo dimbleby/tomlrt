@@ -24,13 +24,11 @@ representations consistent:
 
 - Slot order comes from the linked stream and strictly increasing `_order`
   keys. Post-parse splices go through the established layout primitives.
-- `Container._bindings` maps direct leaf keys to their `KVSlot`,
-  `Container._dotted_kvs` tracks outer-hosted dotted KVs on implicit
-  tables, and `StructuralHeaderSlot.container` links headers to their
-  owning `Table`.
-- `Container._body_tail`, `Container._tail_header`, AoT entry identity,
-  and live-view attachment state must remain correct after inserts,
-  deletes, moves, copies, and rehoming.
+- `Container._bindings` maps direct leaf keys to their `KVSlot`, and
+  `StructuralHeaderSlot.container` links headers to their owning `Table`.
+- `Container._body_tail`, AoT entry identity, and live-view attachment
+  state must remain correct after inserts, deletes, moves, copies, and
+  rehoming.
 - Inline arrays and tables share comma-value boundary rules. Trivia can span
   adjacent items; EOL content belongs to the left item, above-item comments to
   the right, and blank-only regions remain positional.
