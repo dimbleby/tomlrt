@@ -1812,6 +1812,7 @@ def test_section_replace_preserves_position() -> None:
         [c]
         z = 3
         """)
+    assert list(doc) == ["a", "b", "c"]
 
 
 def test_section_replace_preserves_position_for_implicit_parent() -> None:
