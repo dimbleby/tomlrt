@@ -107,7 +107,7 @@ def test_detached_inline_del_then_attach_round_trips() -> None:
 
 def test_inline_factory_renders_with_spaced_braces() -> None:
     # Synthesised inline tables use the same spaced ({ k = v }) style
-    # as plain dicts assigned through value_to_node. Empty stays {}.
+    # as plain dicts assigned directly. Empty stays {}.
     doc = tomlrt.loads("")
     doc["a"] = Table.inline({"key": "v"})
     doc["b"] = {"key": "v"}
@@ -1179,14 +1179,8 @@ def test_populated_aot_stays_with_implicit_parent() -> None:
 
 
 def test_detached_aot_reattach_with_kv_before_nested_section() -> None:
-    """``entry_slots`` is membership order, not doc-stream order.
-
-    Adding a direct KV to an AoT entry that already has a nested
-    sub-section appends the new slot to the *tail* of ``entry_slots``
-    even though it is spliced physically *before* the nested header.
-    Deleting and re-attaching the same (now private-orphan) ``AoT``
-    must still walk the entry in true doc-stream order, not
-    ``entry_slots`` order.
+    """A key added to an AoT entry above its nested section stays there when
+    the AoT is removed and attached again.
     """
     src = td("""
         [[arr]]
@@ -1223,15 +1217,15 @@ def test_detached_aot_reattach_with_kv_before_nested_section() -> None:
 
 
 def test_detached_table_writes_survive_reattach() -> None:
-    """Writes to a detached ``_StdTable`` view must persist when the view
-    is later re-assigned into a document.
+    """Writes to a detached table persist when it is assigned into a
+    document again.
     """
     doc = tomlrt.loads("[t]\na = 1\n")
     t = doc.table("t")
-    del doc["t"]  # t is now detached against an orphan doc_node
+    del doc["t"]
     t["b"] = 2
     del t["a"]
-    doc["t"] = t  # re-attach via deep-clone of the orphan
+    doc["t"] = t
     out = tomlrt.dumps(doc)
     assert out == td("""
         [t]

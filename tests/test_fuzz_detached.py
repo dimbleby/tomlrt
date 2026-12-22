@@ -350,7 +350,7 @@ _CROWD_BODY = 1000
 def test_bulk_move_into_a_seam_with_no_room_left() -> None:
     """A block moved into an exhausted seam leaves the chain ordered.
 
-    The order keys that place refs in doc order are laid out with gaps,
+    The order keys that place slots in doc order are laid out with gaps,
     and a seam runs out of them only after thousands of writes into the
     one place -- far more than the programs above generate. A *bulk*
     move landing in such a seam is the case that needs the most room:

@@ -289,16 +289,8 @@ def test_overwrite_non_last_key_in_aot_entry_with_section() -> None:
 
 
 def test_overwrite_section_with_aot_only_section_does_not_wipe_doc() -> None:
-    """Overwriting an existing key with a detached body-less section.
-
-    Regression: replacing ``[tool.example]`` with a ``Table.section``
-    whose only child is an array-of-tables (no direct KVs) made
-    ``reposition_install`` record the synthetic ``[tool.example]``
-    header in ``new_slots``; ``_maybe_demote_synthetic_empty_header``
-    then unlinked that header (its body is the AoT, so it has no direct
-    KV). The orphaned slot stayed in ``new_slots``, and
-    ``_move_slots_to_anchor`` spliced an unlinked slot back in — setting
-    ``doc._head`` to ``None`` and rendering the whole document empty.
+    """A replacement whose only child is an AoT needs no header of its own;
+    dropping that header must not lose the rest of the document.
     """
     doc = tomlrt.loads(
         td("""
@@ -376,9 +368,8 @@ def test_overwrite_section_moving_block_earlier_keeps_later_edits_in_order() -> 
 def test_overwrite_subsection_moving_block_later_keeps_ancestor_order() -> None:
     """The mirror case: the replacement block moves *later*.
 
-    ``[a.b]`` reinstalls directly after ``[a]``'s body and is moved back
-    down past ``[m]``, so both ``a``'s and the document's ref lists have
-    to follow it; a later ``a`` key must still land in the ``[a]`` block.
+    ``[a.b]`` ends up below ``[m]``, but a later ``a`` key must still land
+    in the ``[a]`` block.
     """
     doc = tomlrt.loads(
         td("""
@@ -449,12 +440,7 @@ def test_overwrite_in_aot_entry_with_trailing_entries_keeps_order() -> None:
 
 
 def test_overwrite_section_before_bulk_trailing_content() -> None:
-    """Trailing content after the moved block is untouched by the move.
-
-    The repositioning cost is proportional to the moved block, but what
-    matters here is that the rest of the stream — and the ref order of
-    every container that spans it — comes through unchanged.
-    """
+    """Content after the replaced block is untouched."""
     trailing = "".join(f"\n[s{i}]\nv = {i}\n" for i in range(3))
     doc = tomlrt.loads("[a]\nx = 1\n" + trailing)
     doc["a"] = Table.section({"x": 2})
@@ -679,11 +665,6 @@ def test_overwrite_dotted_intermediate_keeps_dotted_form() -> None:
 
 
 def test_overwrite_dotted_subtable_before_sibling_header_under_same_key() -> None:
-    # Overwriting a dotted sub-table re-files a ref under the shared ancestor
-    # key (`apple` on `fruit`) ahead of the `[fruit.apple.texture]` header,
-    # which is also filed under `apple`. The new ref precedes every existing
-    # `apple` ref, so the index-projection places it at the front of the
-    # bucket; the result must still round-trip and keep the header in place.
     doc = tomlrt.loads(
         td("""
         [fruit]
@@ -882,8 +863,6 @@ def test_delete_top_level_dotted_key_in_preamble() -> None:
 
 
 def test_delete_dotted_key_inside_aot_entry() -> None:
-    # An AoT entry holds ``foo.bar = 1`` as a dotted KV: deleting
-    # ``foo`` walks the AoT-anchored slow path in ``_classify``.
     doc = tomlrt.loads("[[items]]\nfoo.bar = 1\nkeep = 2\n")
     del doc.aot("items")[0]["foo"]
     assert "foo" not in doc.aot("items")[0]
@@ -1959,9 +1938,8 @@ def test_array_insert_at_zero_does_not_duplicate_leading_comment() -> None:
 
 
 def test_array_delete_zero_keeps_next_leading_comment_after_prior_eol() -> None:
-    """Regression for #122: ``del arr[0]`` when ``items[1].leading`` is in
-    post-EOL shape must migrate item 1's leading comment into ``header_trivia``
-    rather than dropping it.
+    """Regression for #122: ``del arr[0]`` keeps item 1's leading comment when
+    item 0 has an EOL comment.
     """
     doc = tomlrt.loads(
         td("""
@@ -4403,15 +4381,8 @@ def test_nested_aot_reorder_preserves_foreign_sibling_scope() -> None:
 
 
 def test_append_aot_entry_after_sorting_an_entrys_keys() -> None:
-    """Appending an AoT entry after reordering a prior entry's keys must
-    anchor the new entry after the entry's true last slot.
-
-    Regression: ``reorder_container`` permuted the entry's KV slots in
-    the doc-stream but left ``AoTEntry.entry_slots`` in its old order.
-    ``_aot_append_anchor``'s predecessor trusted ``entry_slots[-1]`` as the
-    append anchor, so the new ``[[p]]`` header was spliced *inside* the
-    reordered entry, splitting it and re-parenting the trailing key on
-    re-parse.
+    """A new entry goes after the whole of the last one, even when sorting
+    has changed which of its keys comes last.
     """
     doc = tomlrt.loads("[[p]]\nb = 2\na = 1\n")
     doc["p"][0].sort()
@@ -4451,11 +4422,6 @@ def test_insert_aot_entry_at_end_after_sorting_an_entrys_keys() -> None:
 def test_append_aot_entry_when_last_entry_owns_nested_aot() -> None:
     """Appending a new ``[[p]]`` must anchor after the last entry's whole
     subtree, including a nested ``[[p.sub]]`` it owns.
-
-    Regression: ``_aot_append_anchor``'s predecessor returned
-    ``entry_slots[-1]``, which excludes slots owned by nested AoT entries,
-    so the new ``[[p]]`` header was spliced *before* the nested
-    ``[[p.sub]]`` block — which re-parse then attributed to the new entry.
     """
     doc = tomlrt.loads(
         td("""
@@ -4629,13 +4595,6 @@ def test_sort_after_rematerialising_a_subsection_at_a_new_position() -> None:
 def test_aot_reverse_carries_nested_aot_blocks() -> None:
     """Reversing an AoT must move each entry's nested ``[[t.sub]]`` blocks
     with it.
-
-    Regression: ``renormalise_aot_order`` gathered each entry's
-    physical block from ``AoTEntry.entry_slots``, which holds only the
-    entry's *own* header + KV slots. A nested ``[[t.sub]]`` lives in
-    its own ``AoTEntry``, so its slots were left physically behind and
-    re-parented onto whichever entry landed at the old position —
-    silently corrupting the data on round-trip.
     """
     src = td("""
         [[t]]
@@ -4762,14 +4721,8 @@ def test_aot_sort_carries_varying_nested_aot_counts_and_subtable() -> None:
 
 
 def test_sort_container_with_synthetic_header_binding_keeps_kv_in_scope() -> None:
-    """Sorting a table whose header is synthetic (promoted by an overwrite)
-    must keep the synthetic header as the region marker so its body KV
-    stays bound to it.
-
-    Regression: ``reorder_container`` skipped synthetic headers when
-    choosing the region marker, so the direct KV the synthetic ``[fruit]``
-    header binds was spliced ahead of every header — re-parse then
-    rebound it to the document root.
+    """Sorting a table whose header came from an overwrite keeps its own keys
+    below that header.
     """
     doc = tomlrt.loads(
         td("""
@@ -4850,17 +4803,7 @@ def test_sort_container_skips_empty_synthetic_header_region_marker() -> None:
 
 
 def test_sort_aot_entry_with_nested_aot_child_reorders_physically() -> None:
-    """Sorting an AoT entry whose children include a *nested AoT* must
-    reorder the physical CST, not just dict storage.
-
-    Regression: ``reorder_container`` gated membership on
-    ``owner_aot_entry is c_owner``, which excludes a nested-AoT child
-    (owned by its own entry). The child's block was left in place while
-    dict storage was reordered, so the logical key order diverged from
-    the re-parsed order. Membership is now bounded by the entry's
-    physical extent, so nested descendants move with their key while
-    sibling entries stay excluded.
-    """
+    """Sorting an AoT entry moves the blocks of a nested AoT with its key."""
     doc = tomlrt.loads(
         td("""
             [[a]]
@@ -7554,10 +7497,8 @@ def test_clone_section_with_forward_declared_nested_table_keeps_content() -> Non
 
 
 def test_clone_with_forward_declared_nested_supports_later_insert_into_it() -> None:
-    """A cloned forward-declared nested descendant's binding must reach
-    all the way to the document root, not just up to the clone's own
-    section — otherwise a later insert into the (implicit) intermediate
-    between the two can't find its anchor among the root's refs.
+    """In a copied section whose nested header comes first, the headerless
+    table between the two is writable.
     """
     src = td("""
         [a.b.c]
@@ -7949,17 +7890,8 @@ def test_overwrite_ancestor_with_own_nested_aot_preserves_nested_entries() -> No
     assert _reparses(out) == doc.to_dict()
 
 
-def test_clone_section_into_aot_entry_registers_it_in_entry_slots() -> None:
-    """A section-style value cloned as a *new key inside an existing AoT
-    entry* (not the entry itself) must be registered in that entry's
-    ``entry_slots`` membership, not just have ``owner_aot_entry`` set.
-
-    ``remove_aot_entries`` enumerates an entry's owned slots via
-    ``entry.entry_slots``; a slot with the right ``owner_aot_entry`` but
-    missing from ``entry_slots`` survives entry removal as an orphaned,
-    still-rendered block even though the logical model correctly shows
-    the AoT as empty.
-    """
+def test_clone_section_into_aot_entry_is_removed_with_it() -> None:
+    """A section copied into an AoT entry goes when that entry is removed."""
     doc = tomlrt.loads("[[arr]]\n")
     other = tomlrt.loads("[k40]\nval = 2\n")
     doc["arr"][0]["k40"] = other["k40"]
@@ -8197,10 +8129,7 @@ def test_inline_append_migrates_above_bracket_comment_to_new_entry() -> None:
 
 
 def test_inline_delete_head_migrates_above_comment_to_new_head() -> None:
-    # When deleting the head entry, any above-item comment block that
-    # belonged to the next entry (now the new head) must migrate from
-    # that entry's leading into header_trivia — mirror of the existing
-    # inline-array behaviour. Earlier code dropped the comment entirely.
+    # The comment above the next entry must stay with it.
     src = td("""
         obj = {
             a = 1,
@@ -10502,7 +10431,7 @@ def test_sort_handles_non_contiguous_key_blocks() -> None:
     assert _reparses(tomlrt.dumps(doc))
 
 
-def test_sort_headerless_child_refreshes_ancestor_primary_ref() -> None:
+def test_overwrite_after_sorting_headerless_child() -> None:
     doc = tomlrt.loads(
         td("""
             [outer.z]
@@ -10529,7 +10458,7 @@ def test_sort_headerless_child_refreshes_ancestor_primary_ref() -> None:
     assert _reparses(out) == doc.to_dict()
 
 
-def test_sort_headerless_child_refreshes_ancestor_body_tail() -> None:
+def test_insert_after_sorting_headerless_child() -> None:
     doc = tomlrt.loads(
         td("""
             outer.z = 1
@@ -10956,7 +10885,7 @@ def test_sort_aot_element_with_nested_section_preserves_siblings() -> None:
     assert _reparses(tomlrt.dumps(doc))
 
 
-def test_repeated_sort_of_aot_entry_refiles_noncontiguous_ancestor_refs() -> None:
+def test_insert_at_root_after_repeated_sort_of_aot_entry() -> None:
     src = td("""
         [[arr]]
         [arr.z]
@@ -10991,7 +10920,7 @@ def test_repeated_sort_of_aot_entry_refiles_noncontiguous_ancestor_refs() -> Non
     assert _reparses(out) == doc.to_dict()
 
 
-def test_live_section_clone_files_ancestor_refs_at_physical_position() -> None:
+def test_sort_after_copying_nested_section_into_itself() -> None:
     doc = tomlrt.loads(
         td("""
             [x.y.z.w]
@@ -11021,7 +10950,7 @@ def test_live_section_clone_files_ancestor_refs_at_physical_position() -> None:
     assert _reparses(out) == doc.to_dict()
 
 
-def test_forward_declared_clone_files_own_refs_in_physical_order() -> None:
+def test_sort_copied_section_whose_child_comes_first() -> None:
     doc = tomlrt.loads(
         td("""
             [src.child]
@@ -11552,11 +11481,6 @@ def test_aot_sort_moves_disjoint_above_blank_header_comment_with_entry() -> None
 
 
 def test_sort_preserves_document_epilogue() -> None:
-    # Regression: reorder_container that unlinks every owned slot
-    # (region starts at doc head) used to trigger the empty-doc
-    # preamble-migration branch of insert_before_head, draining
-    # doc._trailing into the new head's leading. The re-stitch step
-    # then overwrote that leading and the epilogue silently vanished.
     src = td("""
         [b]
         y = 2
@@ -11582,9 +11506,7 @@ def test_sort_preserves_document_epilogue() -> None:
 
 
 def test_aot_sort_preserves_document_epilogue() -> None:
-    # Regression: same bug in renormalise_aot_order — when the AoT
-    # starts at doc head, the transient empty-doc state during splice
-    # used to drain doc._trailing into the new head's leading.
+    # Sorting an AoT at the start of the document must keep the epilogue.
     src = td("""
         [[t]]
         x = 2
@@ -12317,13 +12239,7 @@ def test_demote_synthetic_placeholder_then_reassign_parent() -> None:
 
 
 def test_demote_synthetic_placeholder_then_sort_aot() -> None:
-    """Sorting the AoT that triggered the demote round-trips cleanly.
-
-    AoT sort drives ``_scrub_owned_slots_via_backptrs`` over each
-    entry's slots. The demoted header is not in any entry's slot set,
-    but exercising the sort post-demote pins that the cleanup paths
-    operate on a self-consistent slot graph.
-    """
+    """Sorting the AoT that triggered the demote round-trips cleanly."""
     doc = tomlrt.loads("")
     doc["tool"] = Table.section({})
     doc["tool"]["poetry"] = tomlrt.AoT([{"x": 2}, {"x": 1}, {"x": 3}])
@@ -12507,7 +12423,7 @@ def test_promote_implicit_table_inside_non_tail_aot_entry() -> None:
 
 
 def test_attach_section_inside_non_last_nested_aot_entry_then_reverse() -> None:
-    """A host-tail insert files refs before later same-path AoT siblings."""
+    """A section added to an entry that is not the last moves with it."""
     doc = tomlrt.loads(
         td("""
         [[a.b]]
@@ -12864,30 +12780,9 @@ def test_adopt_section_into_fresh_implicit_aot_parent_anchors_locally() -> None:
     assert _reparses(out) == doc.to_dict()
 
 
-def test_adopt_private_section_unfiles_stale_bindings_for_nested_headers() -> None:
-    """``adopt_private_section`` unfiled the stale ancestor bindings for
-    the orphan's own header, but not for any nested header within its
-    subtree.
-
-    Here ``songs[0]["name"] = songs[1]`` clones sibling entry 1 into a
-    new ``[albums.songs.0.name]`` section nested inside entry 0; then
-    ``doc["albums"] = songs[0]`` promotes that same entry (header and
-    all) to become the new ``[albums]``, detaching it (and everything
-    nested inside it, including "name") as one coherent private-orphan
-    unit before adopting it back in place.
-
-    "name"'s own ancestor bindings (onto its old host chain — the
-    entry / AoT / table hierarchy as it existed before the promotion)
-    are never scrubbed by that detach-and-adopt round trip, the way
-    ``delete_key`` scrubs the live tree. Left in place, they coexist
-    with the fresh bindings ``adopt_private_section`` files after the
-    rehome, corrupting "name"'s own back-pointer list with dangling
-    entries pointing at containers that are about to be discarded.
-    Deleting "name"'s old content and giving it a new section child
-    (forcing ``_maybe_demote_synthetic_empty_header`` to scrub one of
-    those dangling entries) then crashes trying to unfile a ref that
-    isn't where it's expected — silently swallowed if reached through
-    the public API's broader exception surface, but a hard crash here.
+def test_replace_aot_with_nested_aot_entry_then_edit_section() -> None:
+    """Replacing an AoT with an entry of an AoT nested in it leaves that
+    entry's sections editable.
     """
     doc = tomlrt.loads(
         td("""
@@ -12990,13 +12885,10 @@ def test_clone_implicit_source_with_empty_string_header_child() -> None:
     assert _reparses(out) == doc.to_dict()
 
 
-def test_adopt_private_section_anchors_past_unrelated_trailing_kv() -> None:
-    """``adopt_private_section`` had no safety check on its anchor at
-    all: the block it splices in always brings its own header, so
-    landing it right after a destination's own last KV — when an
-    unrelated bare KV (belonging to some other table entirely) happens
-    to sit physically right after that point — silently re-parents
-    that unrelated KV under the new header on re-parse."""
+def test_reattached_section_goes_below_unrelated_trailing_key() -> None:
+    """A section attached to a dotted table must not take over an unrelated
+    key that follows that table.
+    """
     doc = tomlrt.loads(
         td("""
         site.k97 = -7
@@ -13019,14 +12911,8 @@ def test_adopt_private_section_anchors_past_unrelated_trailing_kv() -> None:
     assert _reparses(out) == doc.to_dict()
 
 
-def test_adopt_private_implicit_leaves_body_tail_stale() -> None:
-    """``adopt_private_implicit`` re-files ancestor-chain refs for the
-    rebased dotted KVs it adopts, but was not advancing those
-    ancestors' ``_body_tail``: a later direct append to the same
-    implicit ancestor then wrongly saw an empty body and tried to
-    synthesise a fresh header for it, crashing when its anchor slot
-    (deep inside a header-less chain) couldn't be found on the
-    document root's own refs."""
+def test_insert_after_replacing_table_with_its_headerless_child() -> None:
+    """The parent of the replaced table is still writable."""
     doc = tomlrt.loads(
         td("""
         [a]
@@ -13281,16 +13167,10 @@ def test_dotted_kv_chain_body_tail_propagation_ignores_unrelated_root_content() 
     assert _reparses(out) == doc.to_dict()
 
 
-def test_dotted_kv_chain_anchors_by_physical_position_not_cached_tail() -> None:
-    """``install_dotted_kv_slot``'s ancestor-chain ref-filing used each
-    ancestor's own cached ``_body_tail`` as its anchor. That cache can
-    be *later* (physically) than the slot actually being spliced —
-    here the document root's cached tail is a sibling key positioned
-    after the dotted branch a nested clone is extending — so filing the
-    new ref there rewound the root's already-correct tail instead of
-    advancing it, leaving the ancestor's refs (and thus a later
-    structural overwrite's saved anchor) out of doc-stream order and
-    silently dropping the replacement content on render."""
+def test_overwrite_after_copying_dotted_keys_above_a_sibling() -> None:
+    """Copying dotted keys into a table above its siblings must not break a
+    later overwrite.
+    """
     doc = tomlrt.loads(
         td("""
         a.p.q = 8
@@ -13379,14 +13259,7 @@ def test_sort_mixed_headerless_keys_keeps_all_leaves_before_headers() -> None:
 
 
 def test_reposition_install_leaf_kv_with_no_preceding_header_is_left_unmoved() -> None:
-    """``_effective_header_path_before`` walks backward from the saved
-    anchor to find the header currently governing that position, so
-    ``reposition_install`` can tell whether a replacement block's
-    leading bare KV would keep its original scope if moved back there.
-    When the anchor sits at the very start of the document (nothing
-    precedes it, so no header governs it at all), the walk must
-    terminate at doc head and report root scope rather than looping or
-    raising."""
+    """Dotted keys replacing a root key stay above every header."""
     doc = tomlrt.loads(
         td("""
         top = 1

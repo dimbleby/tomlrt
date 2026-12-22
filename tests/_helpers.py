@@ -178,7 +178,7 @@ def check_slot_chain(doc: Document, ctx: str) -> None:
 
     * the chain is acyclic and its links are symmetric;
     * ``_head`` / ``_tail`` really are its ends;
-    * the order keys that place refs in doc order increase along it.
+    * the order keys that place slots in doc order increase along it.
     """
     slots = _chain(doc)
 
