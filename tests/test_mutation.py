@@ -1553,9 +1553,10 @@ def test_array_extend_resamples_after_moving_closing_comment() -> None:
     doc.array("xs").extend([-1, -1])
     expected = td("""
         xs = [-1,-1
+          ,
          # closing
-          ,  -1,
-         -1,
+          -1,
+          -1,
           ]
         """)
     assert tomlrt.dumps(doc) == expected
@@ -5456,7 +5457,8 @@ def test_array_imul_resamples_separator_after_rehoming_closing_comments() -> Non
           # after
           1
           ,
-          1,
+          1
+          ,
         ]
         """)
 
@@ -8583,18 +8585,18 @@ def test_append_matches_a_row_break_the_document_does_not_use() -> None:
     assert tomlrt.dumps(doc) == "xs = [1, 2,\r\n  3,\r\n  4]\n"
 
 
-def test_emptied_multiline_array_refill_collapses_to_single_line() -> None:
-    # An array's multi-line shape is derived from its bracket pads, not a
-    # sticky flag. Emptying it (the closing break lived in the deleted item's
-    # EOL section, so the pads collapse) leaves a single-line ``[]``; refilling
-    # is then cleanly single-line in both LF and CRLF documents rather than a
-    # half-expanded shape with a stray LF.
+def test_emptied_multiline_array_refill_stays_multiline() -> None:
     doc = tomlrt.loads("xs = [1]\r\n")
-    doc["xs"].comments[0] = "c"  # promote to multi-line
-    del doc["xs"][0]  # empty: bracket pads collapse
+    doc["xs"].comments[0] = "c"
+    del doc["xs"][0]
     doc["xs"].append(2)
     doc["xs"].append(3)
-    assert tomlrt.dumps(doc) == "xs = [2, 3]\r\n"
+    assert tomlrt.dumps(doc) == td("""
+        xs = [
+            2,
+            3,
+        ]
+        """).replace("\n", "\r\n")
 
 
 def test_delete_inserted_top_level_kv_round_trips() -> None:
@@ -9575,9 +9577,6 @@ def test_standalone_array_set_multiline_then_attach() -> None:
 
 
 def test_set_multiline_true_preserves_eol_comment_when_synthesising_comma() -> None:
-    # Regression: a last element without a trailing comma carries its
-    # EOL comment in ``trailing``; set_multiline synthesises a comma
-    # and used to clobber that channel, dropping the comment.
     src = td("""
         alist = [
           'w' # Comment
@@ -10660,10 +10659,9 @@ def test_sort_inline_keeps_foreign_comment_after_new_eol() -> None:
     assert dict(doc.table("t").leading_comments) == {"foreign": ("middle",)}
     assert tomlrt.dumps(doc) == td("""
         t = {
-          g.a=1
-          , # a
+          g.a=1 # a
           # middle
-          foreign=0,
+          ,foreign=0,
           g.c=3,
         }
         """)

@@ -236,7 +236,7 @@ class _CopyAwareInt(_MutableInt):
 def test_comma_node_deepcopy_preserves_memo_aliases_and_payload_hooks() -> None:
     payload = _CopyAwareInt(42)
     scalar = ScalarValue("0x2A", payload)
-    item = ArrayItem(scalar, has_comma=True, after=" ")
+    item = ArrayItem(scalar, ", ")
     node = ArrayValue([item, item])
     sibling = ArrayValue(node.items)
     payload.owners = [node, sibling]
@@ -895,7 +895,7 @@ def test_copy_dotted_inline_view_keeps_blocks_before_leading_commas() -> None:
     assert out == td("""
         picked = {
           # keep
-          x = 0x0f   # x
+          x = 0x0f # x
         }
         """)
     assert reparses(out) == fresh.to_dict()

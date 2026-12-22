@@ -45,9 +45,6 @@ def test_idempotent() -> None:
 
 
 def test_format_keeps_comment_after_last_array_item() -> None:
-    # A comment block before `]`, after the last item's EOL comment, lives in
-    # `final_trivia` with no leading newline; format used to drop its first
-    # line (losing one comment per pass).
     src = td("""
         a = [
           1,
@@ -370,10 +367,7 @@ def test_append_after_format_without_trailing_comma_preserves_style() -> None:
 
 
 def test_comma_first_array_keeps_comment() -> None:
-    # A comma-first layout parks the item's EOL comment in ``trailing``
-    # *before* the comma, even though ``has_comma`` is set. format()
-    # used to look only in ``post_comma_trivia`` and drop the comment;
-    # it is now migrated to the canonical post-comma position.
+    # A comma-first layout has the item's EOL comment ahead of the comma.
     src = td("""
         a = [
               1 # comma is on the next line

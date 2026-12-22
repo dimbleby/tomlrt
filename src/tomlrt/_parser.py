@@ -19,7 +19,7 @@ from tomlrt._build import (
 from tomlrt._container import Document
 from tomlrt._scanner import _Scanner
 from tomlrt._slots import _ORDER_GAP, KVSlot, StructuralHeaderSlot
-from tomlrt._trivia import leading_has_blank_line, newline_at, split_eol_section
+from tomlrt._trivia import leading_has_blank_line, newline_at
 from tomlrt._values import (
     ArrayItem,
     ArrayValue,
@@ -30,7 +30,7 @@ from tomlrt._values import (
 if TYPE_CHECKING:
     from tomlrt._container import Container, DecodedValue
     from tomlrt._slots import Slot
-    from tomlrt._values import CommaItem, Value
+    from tomlrt._values import Value
 
 
 class _Parser:
@@ -188,9 +188,7 @@ class _Parser:
             array = Array._view(array_node, self._doc, name, host)  # noqa: SLF001
             while sc.pos >= end or src[sc.pos] != "]":
                 value, decoded = self._parse_value(array, None, depth)
-                item = ArrayItem(value)
-                self._finish_gap(item, "]")
-                array_node.items.append(item)
+                array_node.items.append(ArrayItem(value, self._scan_gap("]")))
                 list.append(array, decoded)
             sc.pos += 1
             return array_node, array
@@ -203,33 +201,37 @@ class _Parser:
             target = _inline_target(table, key_path, self._error, key_at)
             value, decoded = self._parse_value(target, key_path[-1], depth)
             entry = InlineTableEntry(
-                value, key_parts, key_seps, key_path, pre_eq, post_eq
+                value,
+                key_parts,
+                key_seps,
+                key_path,
+                pre_eq,
+                post_eq,
+                self._scan_gap("}"),
             )
-            self._finish_gap(entry, "}")
             table_node.items.append(entry)
             table_node.record_entry(entry)
             dict.__setitem__(target, key_path[-1], decoded)
         sc.pos += 1
         return table_node, table
 
-    def _finish_gap(self, item: CommaItem, closer: str) -> None:
-        """Read one outgoing gap, leaving the closing bracket for the caller."""
+    def _scan_gap(self, closer: str) -> str:
+        """Scan up to the next item, or to the closing bracket for the caller."""
         sc = self._sc
         src, end = sc.src, sc.end
-        ch = src[sc.pos] if sc.pos < end else ""
+        start = sc.pos
+        ch = src[start] if start < end else ""
         if ch != "," and ch != closer:
-            item.before = sc.scan_trivia()
+            sc.scan_trivia()
             ch = src[sc.pos] if sc.pos < end else ""
         if ch == ",":
             sc.pos += 1
-            item.has_comma = True
-            item.after, item.following = split_eol_section(sc.scan_trivia())
-        elif ch == closer:
-            item.before, item.following = split_eol_section(item.before)
-        else:
+            sc.scan_trivia()
+        elif ch != closer:
             kind = "array" if closer == "]" else "inline table"
             msg = f"expected ',' or {closer!r} in {kind}, got {ch!r}"
             raise sc.error(msg)
+        return src[start : sc.pos]
 
 
 __all__ = ["_Parser"]

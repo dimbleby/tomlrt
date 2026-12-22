@@ -22,8 +22,8 @@ from tomlrt._comma_comments import (
 )
 from tomlrt._comma_ops import (
     clear_items,
-    detect_style,
     reorder_owned,
+    separator,
     splice_in,
     splice_insert,
     splice_out,
@@ -55,9 +55,6 @@ if TYPE_CHECKING:
 
     from _typeshed import SupportsRichComparison
 
-    from tomlrt._comma_ops import (
-        CommaStyle,
-    )
     from tomlrt._container import Container, DecodedValue, Document, Table, TomlInput
     from tomlrt._format import FormatOptions
     from tomlrt._values import (
@@ -198,9 +195,6 @@ class Array(_View, list[Any]):
         # ``_value`` stays: it's reused if this view is attached elsewhere.
         self._layout_root = None
 
-    def _style(self) -> CommaStyle:
-        return detect_style(self._value)
-
     @property
     def multiline(self) -> bool:
         """Whether this array is written across multiple lines."""
@@ -304,24 +298,21 @@ class Array(_View, list[Any]):
     @override
     def append(self, value: Any) -> None:
         cst, decoded = self._prepare_item(value)
-        self._append_with_style(cst, decoded, self._style())
+        self._append_item(cst, decoded, separator(self._value))
 
-    def _append_with_style(
-        self, cst: Value, decoded: DecodedValue, style: CommaStyle
-    ) -> None:
+    def _append_item(self, cst: Value, decoded: DecodedValue, sep: str) -> None:
         """Append an already-synthesised item with the sampled layout."""
-        new_item = ArrayItem(cst)
-        splice_in(self._value, new_item, style, self._doc_newline)
+        splice_in(self._value, ArrayItem(cst), sep, self._doc_newline)
         list.append(self, decoded)
 
     def _extend_prepared(self, prepared: Iterable[tuple[Value, DecodedValue]]) -> None:
         """Append a batch, resampling while its layout settles."""
-        style = self._style()
+        sep = separator(self._value)
         for offset, (cst, decoded) in enumerate(prepared):
-            self._append_with_style(cst, decoded, style)
+            self._append_item(cst, decoded, sep)
             # The first append relocates closing trivia; two items establish pads.
             if offset == 0 or len(self) <= 2:
-                style = self._style()
+                sep = separator(self._value)
 
     @override
     def extend(self, values: Iterable[Any]) -> None:
@@ -356,7 +347,7 @@ class Array(_View, list[Any]):
         i = _norm_insert_index(index, len(self))
         cst, decoded = self._prepare_item(value)
         if i == len(self):
-            self._append_with_style(cst, decoded, self._style())
+            self._append_item(cst, decoded, separator(self._value))
             return
         new_item = ArrayItem(cst)
         splice_insert(self._value, (new_item,), i, self._doc_newline)

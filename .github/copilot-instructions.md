@@ -72,18 +72,17 @@ Python 3.11–3.15. `ty` is a second, independent type-checker (run via
   costs. Field-adding subclasses on hot paths initialize inherited
   fields directly, without extra base-initializer calls.
 - **Construct hot-path records positionally.** `Slot`, `CommaItem`
-  and the internal layout records (`CommaStyle`, `Boundary`) are built
-  once per line, item or inline edit. A constructor call carrying *any* keyword falls
-  off CPython's alloc-and-enter-init specialisation and costs roughly
+  and `Gap` are built once per line, item or inline edit. A constructor
+  call carrying *any* keyword falls off CPython's alloc-and-enter-init
+  specialisation and costs roughly
   twice as much, measurably: `test_insert_into_inline_array` in
   `benchmarks/` is ~13% faster for this alone. Keywords are fine anywhere else —
   an ordinary function call loses only a few ns to them, well below what
   any benchmark here can resolve. At call sites, ruff `FBT003` rejects
   a bare boolean *literal* (a name is fine);
-  take a targeted `# noqa` where the win is measured, as `_inline_ops`,
-  `_parser`, `_slots.synthetic_header`, and `Boundary.capture` do.
-  Targeted `FBT001` / `FBT002` suppressions on record constructor
-  signatures preserve this positional convention.
+  take a targeted `# noqa` where the win is measured, as `_parser` and
+  `_slots.synthetic_header` do. Targeted `FBT001` suppressions on record
+  constructor signatures preserve this positional convention.
 - **`from __future__ import annotations`** at the top of every module
   (enforced by ruff's isort `required-imports`).
 - Do not add comments that merely restate the code. Comment intent and
@@ -144,11 +143,9 @@ them. Read roughly in this order:
   text to re-emit byte-exactly. Pure data; no slot-stream awareness.
   `ArrayValue` and `InlineTableValue` share a generic `CommaValue`
   base that owns `items` and an `opening` string. Each item carries its
-  payload plus one complete outgoing gap: `before` (pre-comma text),
-  `has_comma`, `after` (post-comma EOL text), and `following` (downstream
-  pad / above-block, or the last item's closing pad). `opening` owns
-  the gap before item zero, or all interior trivia when empty. There
-  are no separate seam records or parallel lists. Each item is one of
+  payload plus its `gap`: the verbatim text up to the next item or closing
+  bracket, comma included. `opening` is the gap before item zero, or all
+  interior trivia when empty. Each item is one of
   two sibling concrete leaves of a `CommaItem` base: `ArrayItem` (bare value,
   used by `ArrayValue`) or `InlineTableEntry` (with a ``key = ``
   prefix, used by `InlineTableValue`). Annotate with `CommaItem`
@@ -282,21 +279,14 @@ them. Read roughly in this order:
   actual expand / collapse to `_format.set_comma_value_multiline`.
 - **`_comma_ops.py`** — structural mutation primitives shared by
   inline arrays (`Array`) and inline tables (`_inline_ops`).
-  Owns the canonical layout invariants for any `CommaValue`:
-  seam trivia ownership, the single-row-break rule, EOL
-  section attachment, and trailing-comma policy. `Boundary` is the
-  lossless ephemeral capture / compose / restore model over one complete gap.
-  It reads and writes the predecessor alone, or `opening` at the head.
-  Its split `_Lane` records are not persistent storage. The cross-module
-  surface is intentionally small — a few `splice_*` / `reorder_owned`
-  entry points consumed by `Array` / `_inline_ops`, plus the
-  row-break primitives (`shift_breaks`, `reindent_as_leader`) and
-  the outgoing-seam EOL-channel accessors (`seam_eol_channel` and friends)
-  shared with `_comma_comments` / `_format`; the boundary-flip
-  helpers stay module-private. Above-item comment
-  blocks are re-anchored through `Boundary` itself, so an insertion
-  finds them wherever the row break ahead of them lives. A future
-  change to the canonical inline-value model only needs to land here.
+  `Gap` splits one gap, losslessly, into the left item's row (`head`),
+  whole lines above the right item (`lower`), and the right item's row
+  (`tail`). A comma alone on its row has its own `comma_row`, with any lines
+  before it in `upper`. It is an ephemeral view: `get_gap` reads one, and
+  `set_gap` writes it back. `comma_end` finds the comma, whose place is not
+  recorded anywhere. The other entry points are `splice_*`,
+  `reorder_owned` and `separator`, which samples the gap that a value puts
+  between two items.
 - **`_format.py`** — pure-function canonicaliser invoked by the
   public `Container.format()` / `Array.format()` methods. Walks a
   subtree of slots / values and rewrites trivia to a canonical
@@ -310,17 +300,8 @@ them. Read roughly in this order:
   inline values (single-line stays single-line; multi-line stays
   multi-line) and idempotent. The structural counterpart is
   `_comma_ops`, which owns *changing* layout; this module owns
-  *canonicalising* the layout you already have. It captures and strips
-  above-blocks through `Boundary`, but **composes** its pads itself
-  (`_compose_pad` / `_format_above`): `Boundary.replace_lane` preserves
-  an existing tail where the canonicaliser must force the canonical
-  indent, and an empty value's `opening` text combines bracket-EOL
-  framing with its closing pad. The two share one ~2-line decision
-  ("break unless the row is already closed"); folding them together
-  would push a `force_indent` flag into the mutation core and needs
-  more framing policy in the boundary model. Keep the composers separate.
-  Re-uses `Boundary` and `set_seam_eol_channel` from `_comma_ops` for
-  the bits that touch the comma-value boundary. Also owns
+  *canonicalising* the layout you already have. It splits gaps with `Gap`,
+  and rebuilds each one from its comments alone (`_canon_gap`). Also owns
   `set_comma_value_multiline` — the shared single ↔ multi-line
   expand / collapse for any `CommaValue`, used by both
   `Array.set_multiline` and the inline-table multi-line control.
@@ -416,20 +397,12 @@ wrong.
   as sections, retaining entry hosts without creating intermediate private
   documents. An individually popped entry becomes a standalone section:
   only its own `[[header]]` changes to `[header]`.
-- **Comma-value boundaries** live in exactly one predecessor record (or
-  in `opening` at the head). Its `before`,
-  `after`, and `following` channels retain the raw comma location. EOL
-  payload belongs to the left item; comment-containing above blocks
-  belong to the right item; blank-only regions stay positional.
-  `leading_block` hides exactly one structural row break.
-  Structural edits splice one item list. Removing runs rehomes their
-  departing `following` text to the retained predecessor before `delete_runs`;
-  head removal composes surviving above-blocks into `opening`.
-- **`Boundary` transforms mutate with copy-on-write.** Call `copy()`
-  before transforming a snapshot that remains a source. Reorders
-  capture affected seams before moving items, compose each final
-  seam completely, then restore it once. Keep reorder linear; do not
-  mutate then recapture or deep-copy every trivia channel.
+- **A comma-value gap has one owner**: the item before it, or `opening` at
+  the head. Everything up to its first newline, and any comma alone on a
+  later row, goes with the item on its left; comment lines go with the item
+  on its right.
+  Blank-only lines stay put when items move. A reorder reads every affected
+  gap before moving items, then writes each once.
 - **Slot-stream linked list** is the single source of physical
   ordering. Post-parse splices go through `stitch_run` (via
   `_link_run_between`, which updates the document's head and tail),

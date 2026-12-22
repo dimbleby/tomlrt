@@ -2961,7 +2961,8 @@ def test_append_preserves_comments_on_both_sides_of_comma() -> None:
         a = [1 # one
         , # separator
         # end
-         2,
+        2
+        ,
         ]
         """)
     assert _reparses(out) == doc.to_dict()
@@ -2981,7 +2982,8 @@ def test_inline_assign_preserves_comments_on_both_sides_of_comma() -> None:
         t = {a = 1 # one
         , # separator
         # end
-         b = 2,
+        b = 2
+        ,
         }
         """)
     assert _reparses(out) == doc.to_dict()
@@ -3073,10 +3075,69 @@ def test_insert_head_preserves_comma_first_array() -> None:
         """)
 
 
+def test_append_lines_up_with_items_below_an_indented_comment() -> None:
+    doc = tomlrt.loads(
+        td("""
+        a = [
+              # head
+          1,
+          2,
+        ]
+        """)
+    )
+    doc.array("a").append(3)
+    assert tomlrt.dumps(doc) == td("""
+        a = [
+              # head
+          1,
+          2,
+          3,
+        ]
+        """)
+
+
+def test_delete_last_item_beside_the_bracket() -> None:
+    doc = tomlrt.loads(
+        td("""
+        plain = [
+          1,
+          2,]
+        commented = [
+          1, # one
+          2,]
+        """)
+    )
+    del doc.array("plain")[1]
+    del doc.array("commented")[1]
+    assert tomlrt.dumps(doc) == td("""
+        plain = [
+          1,]
+        commented = [
+          1, # one
+        ]
+        """)
+
+
+def test_append_leaves_the_space_before_an_existing_comma() -> None:
+    doc = tomlrt.loads(
+        td("""
+        a = [
+          1 ,
+          2 ,
+        ]
+        """)
+    )
+    doc.array("a").append(3)
+    assert tomlrt.dumps(doc) == td("""
+        a = [
+          1 ,
+          2 ,
+          3,
+        ]
+        """)
+
+
 def test_append_comma_first_tail_sharing_bracket_row() -> None:
-    # The former tail shared its row with the closing bracket, so the
-    # bracket break lived in the tail rather than final_trivia; appending
-    # must re-home a break before the closing bracket.
     src = td("""
         a = [
               1
@@ -3089,8 +3150,7 @@ def test_append_comma_first_tail_sharing_bracket_row() -> None:
         a = [
               1
              ,2
-             ,3
-         ]
+             ,3 ]
         """)
 
 
@@ -4738,10 +4798,7 @@ def test_array_pop_drops_the_popped_items_leading_comment() -> None:
 
 
 def test_leading_comments_view_does_not_bleed_eol_comment() -> None:
-    """``leading_comments[i]`` for ``i > 0`` is read out of
-    ``items[i-1].post_comma_trivia``, which also holds item ``i-1``'s
-    EOL comment. The reader used to consume the EOL line as part of the
-    leading block, so users saw a phantom extra line."""
+    """The prior item's EOL comment is not part of the leading comments."""
     src = td("""
         a = [
           1, # eol
@@ -4945,11 +5002,7 @@ def test_replace_dotted_subtable_with_value_no_stray_top_blank() -> None:
 
 def test_setting_eol_comment_does_not_double_indent_next_item() -> None:
     """Adding an EOL comment to a multi-line array item must not push
-    the following item's indent. The parser stores the inter-item
-    ``\\n  `` on the *previous* item's ``post_comma_trivia``; the
-    comment-setter then unconditionally seeded ``next_item.leading``
-    with another indent run, so the next item rendered at double the
-    original indent."""
+    the following item's indent."""
     doc = tomlrt.loads(
         td("""
         arr = [

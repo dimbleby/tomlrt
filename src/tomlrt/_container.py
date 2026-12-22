@@ -1820,10 +1820,7 @@ def _populate_inline_table(
             key_path,
             " ",
             " ",
-            "",
-            i != last,
-            "",
-            " ",
+            ", " if i != last else " ",
         )
         val.items.append(entry)
         val.record_entry(entry)
@@ -1848,7 +1845,7 @@ def _fill_inline_array(
     last = len(items) - 1
     for i, sub in enumerate(items):
         sub_cst, sub_dec = _synth_value(sub, layout_root, arr, None, site)
-        item = ArrayItem(sub_cst, "", i != last, "", " " if i != last else "")
+        item = ArrayItem(sub_cst, ", " if i != last else "")
         val.items.append(item)
         list.append(arr, sub_dec)
 

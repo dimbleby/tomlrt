@@ -10,11 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Edits to a file with mixed line endings now use the ending of its first line.
+- Emptying an array or inline table no longer joins its brackets when the last
+  item had a comment.
+- `format()` removes spaces after the last line of a document, and no longer adds
+  a blank line above a comment that follows an item with trailing spaces.
 
 ### Fixed
 
 - Replacing a section or array of tables in place no longer moves its key to
   the end of the parent table's iteration order.
+- Removing an item from an array or inline table no longer joins the rows on
+  either side of it.
+- Removing the last item of an array or inline table no longer moves a comment
+  from above the closing bracket to the opening one.
 
 ## [2.3.7] - 2026-12-14
 
