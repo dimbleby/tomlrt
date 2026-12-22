@@ -65,6 +65,7 @@ from tomlrt._render import render
 from tomlrt._scalar import (
     CHECKED_SCALARS,
     PLAIN_SCALARS,
+    SCALAR_TYPES,
     coerce_scalar,
     is_scalar,
     validate_scalar,
@@ -579,6 +580,8 @@ class Container(_View, dict[str, Any]):
         if key in self and self[key] is value:
             return
         if self._needs_layout:
+            if _holds(value, self):
+                value = _copy_input(value)
             dict.__setitem__(self, key, value)
             return
         if self._inline:
@@ -896,6 +899,8 @@ class Container(_View, dict[str, Any]):
             capture = _layout_ops._SourceCapture((cur,))  # noqa: SLF001
             value = capture.capture(value)
             cur = _promote_tables(self, prefix)
+        elif cur._needs_layout and _holds(value, cur):  # noqa: SLF001
+            value = _copy_input(value)
         if i == len(parts) - 1:
             host = cur
         elif cur._inline:  # noqa: SLF001
@@ -1038,7 +1043,7 @@ class Container(_View, dict[str, Any]):
         result = dict.__getitem__(self, key)
         assert isinstance(result, AoT)
         for body in entries:
-            entry = _layout_ops.add_aot_entry(result, None)
+            entry = _layout_ops.add_aot_entry(result, {})
             _layout_ops.populate_promoted_inline_entries(entry, body)
         # Apply saved leading to the first entry header and saved eol to
         # the last entry's last slot.
@@ -1460,6 +1465,20 @@ def _copy_input(value: TomlInput, memo: dict[int, object] | None = None) -> Toml
         return {key: _copy_input(child, memo) for key, child in _mapping_items(value)}
     assert isinstance(value, list), "validated compound input expected"
     return [_copy_input(child, memo) for child in value]
+
+
+def _holds(value: TomlInput, factory: Container | AoT) -> bool:
+    """Whether storing validated ``value`` in ``factory`` would form a cycle."""
+    if value is factory:
+        return True
+    if isinstance(value, SCALAR_TYPES) or (
+        isinstance(value, _View) and value._layout_root is not None  # noqa: SLF001
+    ):
+        return False
+    for child in value if isinstance(value, list) else value.values():
+        if _holds(child, factory):
+            return True
+    return False
 
 
 def _to_python(v: object) -> object:
