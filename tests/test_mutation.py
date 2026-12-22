@@ -12716,15 +12716,8 @@ def test_clone_section_into_headerless_implicit_parent_anchors_past_siblings() -
 
 
 def test_overwrite_with_own_grandchild_then_clone_elsewhere() -> None:
-    """Overwriting a key with one of its own (same-document) descendants
-    must snapshot before the old subtree is deleted — deleting it would
-    otherwise unlink the descendant's own backing slots before they are
-    read, corrupting the clone or (if it later becomes a clone source
-    itself) leaving stale host-path bookkeeping behind.
-
-    The snapshot is the source in a copy of its own document, so each
-    copied key keeps the header-less shape and the leading blank line
-    it has at home."""
+    """A header-less descendant that replaces its ancestor keeps its shape
+    and leading blank line, and can itself be copied afterwards."""
     doc = tomlrt.loads(
         td("""
         name.first = "Arthur"
@@ -13677,12 +13670,7 @@ def test_repeated_overlapping_installs_keep_the_source_header_less() -> None:
 
 
 def test_overwrite_aot_entry_key_with_ancestor_aot_snapshots_first() -> None:
-    """``_snapshot_for_overlapping_install`` must snapshot an AoT
-    value that is an *ancestor* of the destination being overwritten
-    (not just a headerless Table descendant) before
-    ``reposition_install`` deletes the old binding — otherwise deleting
-    the destination's old content would unlink slots the AoT value
-    itself still needs to read, corrupting the clone."""
+    """An array of tables is copied before one of its own entries is overwritten."""
     doc = tomlrt.loads(
         td("""
         [[a]]

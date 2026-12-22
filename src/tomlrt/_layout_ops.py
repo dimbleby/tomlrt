@@ -1178,10 +1178,23 @@ def _child_header_anchor(parent: Container) -> Slot | None:
     while (
         isinstance(header := tail._next, StructuralHeaderSlot)  # noqa: SLF001
         and header.container is not None
-        and hosts_site(parent, header.container)
+        and contains(parent, header.container)
     ):
         tail = _block_tail(header.container)
     return tail
+
+
+def contains(view: Container | AoT, other: Container) -> bool:
+    """Whether ``other`` is ``view`` or lies within it.
+
+    Paths cannot tell: every entry of an array of tables shares one.
+    """
+    cur: Container | AoT | Array | None = other
+    while cur is not None:
+        if cur is view:
+            return True
+        cur = cur._host  # noqa: SLF001
+    return False
 
 
 def _block_tail(headed: Container) -> Slot:
@@ -2018,11 +2031,6 @@ def _orphan_aot_entries(aot: AoT, entries: Sequence[Table]) -> None:
         _transplant_to_orphan(entry, owned, doc)
 
 
-def stable_snapshot(view: Container | AoT) -> Container | AoT:
-    """Copy a source subtree before a write can change it."""
-    return copy.copy(view)
-
-
 class _SourceCapture:
     """Capture sources and reserve reusable subtrees before an entry edit."""
 
@@ -2086,7 +2094,6 @@ class _SourceCapture:
             isinstance(body, _container.Table)
             and not body._inline  # noqa: SLF001
             and self._available(body)
-            and (body._layout_root is None or not self._contains_write_site(body))  # noqa: SLF001
             and self._claim(body)
         ):
             return body
@@ -2119,7 +2126,7 @@ class _SourceCapture:
                 and self._available(value)
                 and not self._claim(value)
             ):
-                return stable_snapshot(value)
+                return _container._clone_private_layout(value)  # noqa: SLF001
             return value
         if is_inline_value(value):
             return value
@@ -2140,27 +2147,6 @@ class _SourceCapture:
         else:
             dict.update(factory, self.capture_items(_mapping_items(factory)))
         self._factories[id(factory)] = factory
-
-
-def hosts_site(view: Container | AoT, site: Container | AoT) -> bool:
-    """True iff writing ``site`` writes ``view`` too.
-
-    That is ``site`` itself, one of its ancestors, or an
-    array-of-tables reached along the way — the views a source has to
-    be read out of before the write, because the write is inside them.
-    A descendant is not one of them: it leaves with its body intact in
-    a private orphan, which an install adopts or copies from.
-
-    The question is asked of the views themselves. A path cannot answer
-    it: an array-of-tables gives all its entries one path, so a sibling
-    entry prefixes the site without ever containing it.
-    """
-    cur: Container | AoT | Array | None = site
-    while cur is not None:
-        if cur is view:
-            return True
-        cur = cur._host  # noqa: SLF001
-    return False
 
 
 class _PreparedEntry:
@@ -2766,11 +2752,10 @@ __all__ = [
     "assign_aot_entries",
     "attach_aot",
     "attach_section_at",
+    "contains",
     "delete_key",
-    "hosts_site",
     "renormalise_aot_order",
     "reposition_install",
     "retarget_views",
     "sort_container",
-    "stable_snapshot",
 ]
