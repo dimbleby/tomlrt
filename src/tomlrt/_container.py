@@ -584,6 +584,10 @@ class Container(_View, dict[str, Any]):
         if self._inline:
             self._inline_setitem(key, value)
             return
+        if capture is None and not _is_inline_input(value):
+            departing = dict.get(self, key)
+            capture = _layout_ops._SourceCapture((self,), departing=departing)  # noqa: SLF001
+            value = capture.capture(value)
         if key in self:
             self._overwrite_existing(key, value, capture)
             return
@@ -613,9 +617,6 @@ class Container(_View, dict[str, Any]):
         # `_validate_input` accepts and the branches above declined is
         # structural.
         assert isinstance(value, (Container, AoT))
-        if _layout_ops.contains(value, self):
-            # Unlinking the old value would remove part of this source.
-            value = _clone_private_layout(value)
         with _layout_ops.reposition_install(self, key) as replacement:
             replacement.promotion = self._insert_new(key, value, capture)
 

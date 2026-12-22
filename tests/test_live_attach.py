@@ -2579,6 +2579,41 @@ def test_aot_replacement_can_borrow_its_implicit_parent() -> None:
     assert _reparses(out) == doc.to_dict()
 
 
+def test_section_replacement_can_borrow_its_document() -> None:
+    doc = tomlrt.loads(
+        td("""
+        a = 1
+        b = 2 # keep
+        """)
+    )
+    doc["a"] = Table.section({"old": doc})
+    assert tomlrt.dumps(doc) == td("""
+        b = 2 # keep
+
+        [a.old]
+        a = 1
+        b = 2 # keep
+        """)
+
+
+def test_nested_section_can_borrow_its_new_parent() -> None:
+    doc = tomlrt.loads(
+        td("""
+        [p]
+        a = 1 # keep
+        """)
+    )
+    parent = doc.table("p")
+    parent["x"] = Table.section({"y": Table.section({"old": parent})})
+    assert tomlrt.dumps(doc) == td("""
+        [p]
+        a = 1 # keep
+
+        [p.x.y.old]
+        a = 1 # keep
+        """)
+
+
 def test_aot_replacement_reuses_the_displaced_table_as_an_entry() -> None:
     rows = AoT([{"v": 1}])
     row = rows[0]
@@ -2612,6 +2647,29 @@ def test_aot_replacement_snapshots_repeated_sources_before_inserting_headers() -
         x=1
         """).removesuffix("\n")
     assert _reparses(out) == doc.to_dict()
+
+
+def test_aot_factory_can_hold_a_popped_table_twice() -> None:
+    doc = tomlrt.loads(
+        td("""
+        [q]
+        w = 1
+        [p]
+        m = 1 # keep
+        """)
+    )
+    popped = doc.pop("p")
+    doc["n"] = AoT([{"b": Table.section({"k": popped})}, popped])
+    assert tomlrt.dumps(doc) == td("""
+        [q]
+        w = 1
+        [[n]]
+        [n.b.k]
+        m = 1 # keep
+
+        [[n]]
+        m = 1 # keep
+        """)
 
 
 def test_aot_replacement_keeps_implicit_snapshot_compact() -> None:
