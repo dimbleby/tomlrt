@@ -1337,10 +1337,9 @@ def attach_aot(
 ) -> PromotedHeader | None:
     """Prepare borrowed inputs before replacement; publish with the first slot."""
     path = (*parent._path, key)  # noqa: SLF001
-    doc = parent._attached_doc  # noqa: SLF001
     # An enclosing `reposition_install` has already unlinked the old value.
     departing = dict.get(parent, key)
-    capture = _SourceCapture((parent,), outer, doc, departing=departing)
+    capture = _SourceCapture((parent,), outer, departing=departing)
     entries = [_prepare_entry(path, body, capture) for body in list(aot)]
     placement = (
         contextlib.nullcontext()
@@ -1468,7 +1467,7 @@ def insert_aot_entries(
     index: int | None = None,
 ) -> None:
     """Capture all entry sources before publishing any new occurrences."""
-    capture = _SourceCapture((aot,), entry_doc=aot._attached_doc)  # noqa: SLF001
+    capture = _SourceCapture((aot,))
     path = aot._path  # noqa: SLF001
     prepared = [_prepare_entry(path, body, capture) for body in bodies]
     for offset, entry in enumerate(prepared):
@@ -1933,7 +1932,10 @@ def _build_cloned_views(root: Container, slots: list[Slot]) -> None:
 def materialise_section(source: Table, *, preserve_header: bool) -> None:
     """Give a validated section factory private layout until its first attachment."""
     holder = _container.Document()
-    attach_section_at(holder, ("",), source, preserve_header=preserve_header)
+    capture = _SourceCapture((holder,))
+    attach_section_at(
+        holder, ("",), source, preserve_header=preserve_header, capture=capture
+    )
     holder._detached_root = source  # noqa: SLF001
 
 
@@ -2032,13 +2034,13 @@ def _orphan_aot_entries(aot: AoT, entries: Sequence[Table]) -> None:
 
 
 class _SourceCapture:
-    """Capture sources and reserve reusable subtrees before an entry edit."""
+    """Capture sources and reserve reusable subtrees before an edit."""
 
     __slots__ = (
         "_ancestor_ids",
         "_claims",
         "_departing",
-        "_entry_doc",
+        "_doc",
         "_factories",
         "_sites",
     )
@@ -2047,12 +2049,11 @@ class _SourceCapture:
         self,
         sites: Iterable[Container | AoT],
         outer: _SourceCapture | None = None,
-        entry_doc: Document | None = None,
         *,
         departing: object = None,
     ) -> None:
         self._sites = tuple(sites)
-        self._entry_doc = entry_doc
+        self._doc = self._sites[0]._attached_doc  # noqa: SLF001
         self._departing = departing
         self._ancestor_ids: set[int] | None = None
         self._claims: dict[int, Container | AoT] | None = None
@@ -2085,7 +2086,7 @@ class _SourceCapture:
     def _available(self, view: Container | AoT) -> bool:
         """The departing root will become adoptable before entry installation."""
         return view is self._departing or _container._can_adopt(  # noqa: SLF001
-            view, self._entry_doc
+            view, self._doc
         )
 
     def entry_table(self, body: Mapping[str, TomlInput]) -> Table:
@@ -2113,16 +2114,11 @@ class _SourceCapture:
         if isinstance(value, (_container.Container, _array.AoT)):
             # Factories hold raw inputs; materialized views have their own slots.
             if value._layout_root is None:  # noqa: SLF001
-                if (
-                    self._entry_doc is not None
-                    and not value._inline  # noqa: SLF001
-                    and not self._claim(value)
-                ):
+                if not value._inline and not self._claim(value):  # noqa: SLF001
                     return _container._copy_input(value)  # noqa: SLF001
                 self._capture_factory(value)
             elif self._contains_write_site(value) or (
-                self._entry_doc is not None
-                and not value._inline  # noqa: SLF001
+                not value._inline  # noqa: SLF001
                 and self._available(value)
                 and not self._claim(value)
             ):
@@ -2212,8 +2208,7 @@ def _prepare_entry(
     previous: Table | None = None,
 ) -> _PreparedEntry:
     """Capture a body without clearing, wiring or publishing its destination."""
-    doc = capture._entry_doc  # noqa: SLF001
-    assert doc is not None
+    doc = capture._doc  # noqa: SLF001
     table = capture.entry_table(body)
     moving = table._layout_root is not None  # noqa: SLF001
     header = None
@@ -2384,7 +2379,7 @@ def assign_aot_entries(
         if tail is not None:
             body_indent = trailing_ws(tail.leading)
     selected = [aot[index] for index in indices[: len(bodies)]]
-    capture = _SourceCapture(sites, entry_doc=doc)
+    capture = _SourceCapture(sites)
     path = aot._path  # noqa: SLF001
     prepared = [
         (
@@ -2752,7 +2747,6 @@ __all__ = [
     "assign_aot_entries",
     "attach_aot",
     "attach_section_at",
-    "contains",
     "delete_key",
     "renormalise_aot_order",
     "reposition_install",

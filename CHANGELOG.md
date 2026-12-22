@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   either side of it.
 - Removing the last item of an array or inline table no longer moves a comment
   from above the closing bracket to the opening one.
+- Assigning a `Table.section()` that holds the table it is assigned into now
+  copies that table as it was before the assignment.
 
 ## [2.3.7] - 2026-12-14
 
