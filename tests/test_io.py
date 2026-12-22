@@ -91,7 +91,7 @@ def test_crlf_document_keeps_crlf_after_mutation() -> None:
     ],
     ids=["trimmed-opening", "literal-body", "line-continuation"],
 )
-def test_crlf_multiline_string_is_document_newline_fallback(src: str) -> None:
+def test_crlf_multiline_string_supplies_document_newline(src: str) -> None:
     doc = tomlrt.loads(src)
     assert tomlrt.dumps(doc) == src
     doc["added"] = 1
@@ -100,52 +100,16 @@ def test_crlf_multiline_string_is_document_newline_fallback(src: str) -> None:
     assert tomlrt.loads(out).to_dict() == doc.to_dict()
 
 
-def test_crlf_structure_overrides_lf_multiline_string() -> None:
-    src = (
-        td(
-            '''
-            value = """foo
-            bar"""''',
-        )
-        + "\r\nother = 1\r\n"
-    )
-    doc = tomlrt.loads(src)
-    assert tomlrt.dumps(doc) == src
-    doc["added"] = 2
-    out = tomlrt.dumps(doc)
-    assert out == src + "added = 2\r\n"
-    assert tomlrt.loads(out).to_dict() == doc.to_dict()
+def test_first_line_ending_is_document_newline() -> None:
+    doc = tomlrt.loads("# title\r\na = 1\nb = 2\n")
+    doc["c"] = 3
+    assert tomlrt.dumps(doc) == "# title\r\na = 1\nb = 2\nc = 3\r\n"
 
 
-def test_lf_structure_overrides_crlf_multiline_string() -> None:
-    src = td(
-        '''
-        value = """foo
-        bar"""
-        other = 1
-        ''',
-    ).replace("foo\nbar", "foo\r\nbar")
-    doc = tomlrt.loads(src)
-    assert tomlrt.dumps(doc) == src
-    doc["added"] = 2
-    out = tomlrt.dumps(doc)
-    assert out == src + "added = 2\n"
-    assert tomlrt.loads(out).to_dict() == doc.to_dict()
-
-
-def test_escaped_newline_does_not_affect_document_newline() -> None:
-    src = td(
-        '''
-        value = """foo\\nbar"""
-        other = 1
-        ''',
-    ).replace("\n", "\r\n")
-    doc = tomlrt.loads(src)
-    assert tomlrt.dumps(doc) == src
-    doc["added"] = 2
-    out = tomlrt.dumps(doc)
-    assert out == src + "added = 2\r\n"
-    assert tomlrt.loads(out).to_dict() == doc.to_dict()
+def test_first_line_ending_counts_inside_a_multiline_string() -> None:
+    doc = tomlrt.loads('a = """x\ny"""\r\nb = 2\r\n')
+    doc["c"] = 3
+    assert tomlrt.dumps(doc) == 'a = """x\ny"""\r\nb = 2\r\nc = 3\n'
 
 
 def test_dump_writes_to_binary_stream() -> None:

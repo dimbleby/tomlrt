@@ -15,9 +15,11 @@ Marked ``slow`` so it runs alongside the existing property suite under
 
 from __future__ import annotations
 
+import itertools
 import string
 
 import pytest
+import tomli
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
@@ -126,3 +128,18 @@ def test_fuzz_random_bytes(payload: bytes) -> None:
     except UnicodeDecodeError:
         return
     _check(src)
+
+
+def test_short_multiline_strings_agree_with_tomli() -> None:
+    """Every short body gets the same verdict and value as an independent parser."""
+    for quote in ('"', "'"):
+        for body in itertools.product(quote + "\\\r\n an\0", repeat=5):
+            src = f"k={quote * 3}{''.join(body)}{quote * 3}"
+            try:
+                expected = tomli.loads(src)["k"]
+            except tomli.TOMLDecodeError:
+                with pytest.raises(tomlrt.TOMLParseError):
+                    tomlrt.loads(src)
+                continue
+            # tomli reads every CRLF as LF.
+            assert tomlrt.loads(src)["k"].replace("\r\n", "\n") == expected

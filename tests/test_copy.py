@@ -638,7 +638,7 @@ def test_whole_document_copy_keeps_bytes_and_empty_aot_kind() -> None:
 
         # ending
         """)
-        .replace("\n", "\r\n", 2)
+        .replace("\n", "\r\n", 3)
         .rstrip("\n")
     )
     source = tomlrt.loads(text)

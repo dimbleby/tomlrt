@@ -19,7 +19,7 @@ from tomlrt._build import (
 from tomlrt._container import Document
 from tomlrt._scanner import _Scanner
 from tomlrt._slots import _ORDER_GAP, KVSlot, StructuralHeaderSlot
-from tomlrt._trivia import leading_has_blank_line, split_eol_section
+from tomlrt._trivia import leading_has_blank_line, newline_at, split_eol_section
 from tomlrt._values import (
     ArrayItem,
     ArrayValue,
@@ -88,7 +88,7 @@ class _Parser:
         _finish_document(
             doc,
             trailing=trailing,
-            newline=sc.detected_newline(),
+            newline=newline_at(src, src.find("\n")),
             section_blank_separated=(
                 latest_section_gap is None or leading_has_blank_line(latest_section_gap)
             ),

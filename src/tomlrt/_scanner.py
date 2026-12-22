@@ -23,7 +23,6 @@ from tomlrt._values import ScalarValue
 _RE_COMMENT_BODY: Final = re.compile(r"[^\r\n\x00-\x08\x0b-\x1f\x7f]*")
 _RE_INLINE_WS: Final = re.compile(r"[ \t]+")
 
-# Body fragments stop at newlines; string scanners handle or reject them.
 # Basic string: not quote, backslash, newline, or control
 # char (U+0000-U+001F / U+007F, except tab).
 _RE_BASIC_BODY: Final = re.compile(r'[^"\\\n\r\x00-\x08\x0b-\x1f\x7f]+')
@@ -38,11 +37,15 @@ _RE_BARE_KEY: Final = re.compile(r"([A-Za-z0-9_\-]+)([ \t]*)")
 # Possessive, so that a dotted key fails without backtracking.
 _RE_KEY_EQ: Final = re.compile(r"([A-Za-z0-9_\-]++)([ \t]*+)=([ \t]*)")
 
-# Per-flavour multi-line string body pattern and name for diagnostics.
+# Per-flavour multi-line string body, and name for diagnostics. As the bodies
+# above, but a line feed is ordinary text.
 _ML_FLAVOURS: Final = {
-    '"': (_RE_BASIC_BODY, "basic"),
-    "'": (_RE_LITERAL_BODY, "literal"),
+    '"': (re.compile(r'[^"\\\x00-\x08\x0b-\x1f\x7f]+'), "basic"),
+    "'": (re.compile(r"[^'\x00-\x08\x0b-\x1f\x7f]+"), "literal"),
 }
+# A backslash ending a line of a multi-line basic string, with all the
+# whitespace and line endings it swallows.
+_RE_LINE_CONTINUATION: Final = re.compile(r"\\[ \t]*(?:\r?\n[ \t]*)++")
 
 _HEX_DIGITS: Final[frozenset[str]] = frozenset("0123456789abcdefABCDEF")
 _DECIMAL: Final = r"(?:0|[1-9][0-9]*(?:_[0-9]+)*)"
@@ -100,28 +103,12 @@ _SIMPLE_ESCAPES: Final[dict[str, str]] = {
 
 
 class _Scanner:
-    __slots__ = ("_seen_crlf", "_seen_lf", "_string_newline", "end", "pos", "src")
+    __slots__ = ("end", "pos", "src")
 
     def __init__(self, src: str) -> None:
         self.src = src
         self.end = len(src)
         self.pos = 0
-        # Structural/trivia newlines determine the document's mutation policy.
-        self._seen_lf = False
-        self._seen_crlf = False
-        self._string_newline: str | None = None
-
-    def detected_newline(self) -> str:
-        r"""Return the document-wide newline kind seen during scanning.
-
-        Structural and trivia newlines take precedence over multiline-string
-        content. If there are none, string content is the fallback.
-        """
-        if self._seen_lf:
-            return "\n"
-        if self._seen_crlf:
-            return "\r\n"
-        return self._string_newline or "\n"
 
     def line_col(self, pos: int) -> tuple[int, int]:
         r"""Return the 1-based (line, column) for source offset `pos`.
@@ -183,14 +170,10 @@ class _Scanner:
         pos = self.pos
         while pos < end:
             ch = src[pos]
-            if ch in {" ", "\t"}:
+            if ch in {" ", "\t", "\n"}:
                 pos += 1
-            elif ch == "\n":
-                pos += 1
-                self._seen_lf = True
             elif ch == "\r" and pos + 1 < end and src[pos + 1] == "\n":
                 pos += 2
-                self._seen_crlf = True
             elif ch == "#":
                 self.pos = pos
                 self.scan_comment()
@@ -220,10 +203,8 @@ class _Scanner:
             ch = src[pos] if pos < end else ""
         if ch == "\n":
             self.pos = pos + 1
-            self._seen_lf = True
         elif ch == "\r" and pos + 1 < end and src[pos + 1] == "\n":
             self.pos = pos + 2
-            self._seen_crlf = True
         elif pos < end:
             msg = f"expected newline or end of file, got {ch!r}"
             raise self.error(msg)
@@ -299,7 +280,7 @@ class _Scanner:
 
         Precondition: cursor is at the opening delimiter. ``body``
         matches the flavour's run of ordinary characters, so the tail
-        below only ever sees the delimiter quote, a line ending, a
+        below only ever sees a delimiter quote, a carriage return, a
         backslash -- which reaches it in a basic string but is ordinary
         body in a literal one -- or an invalid control character.
         """
@@ -311,10 +292,8 @@ class _Scanner:
         # A newline immediately after the opening delimiter is trimmed.
         if src.startswith("\n", pos):
             pos += 1
-            self._string_newline = "\n"
         elif src.startswith("\r\n", pos):
             pos += 2
-            self._string_newline = self._string_newline or "\r\n"
         out: list[str] = []
         while True:
             m = body.match(src, pos)
@@ -339,51 +318,20 @@ class _Scanner:
             if ch == quote:
                 out.append(quote)
                 pos += 1
-            elif ch == "\\":
-                pos = self._scan_ml_escape(out, pos)
-            elif ch == "\n":
-                out.append("\n")
-                pos += 1
-                self._string_newline = "\n"
-            elif ch == "\r":
-                if not src.startswith("\r\n", pos):
-                    msg = "stray carriage return in string"
-                    raise self.error(msg)
+            elif src.startswith("\r\n", pos):
                 out.append("\r\n")
                 pos += 2
-                self._string_newline = self._string_newline or "\r\n"
+            elif (m := _RE_LINE_CONTINUATION.match(src, pos)) is not None:
+                pos = m.end()
+            elif ch == "\\":
+                out.append(self._scan_escape())
+                pos = self.pos
+            elif ch == "\r":
+                msg = "stray carriage return in string"
+                raise self.error(msg)
             else:
                 msg = f"invalid control character U+{ord(ch):04X} in string"
                 raise self.error(msg)
-
-    def _scan_ml_escape(self, out: list[str], pos: int) -> int:
-        """Consume one backslash inside a multi-line basic string.
-
-        A backslash that ends a line swallows the trailing whitespace,
-        the line break, and the indent of every following blank line;
-        anything else is an ordinary escape. Returns the new cursor.
-        """
-        src = self.src
-        end = self.end
-        if src[pos + 1 : pos + 2] in ("\n", " ", "\t", "\r"):
-            scan = pos + 1
-            while scan < end and src[scan] in " \t":
-                scan += 1
-            if src.startswith("\n", scan) or src.startswith("\r\n", scan):
-                while True:
-                    if src.startswith("\n", scan):
-                        scan += 1
-                        self._string_newline = "\n"
-                    elif src.startswith("\r\n", scan):
-                        scan += 2
-                        self._string_newline = self._string_newline or "\r\n"
-                    else:
-                        return scan
-                    while scan < end and src[scan] in " \t":
-                        scan += 1
-        self.pos = pos
-        out.append(self._scan_escape())
-        return self.pos
 
     def _scan_literal_string(self) -> str:
         """Scan a single-line literal string. Precondition: cursor is at `'`."""

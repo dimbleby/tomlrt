@@ -494,7 +494,8 @@ wrong.
   equivalence with key-by-key assignment.
 - `tests/test_fuzz_parser.py` — bytes-level grammar fuzzer that feeds the
   parser arbitrary / near-valid input and asserts it either raises
-  `TOMLParseError` or accepts and round-trips byte-exactly. Marked
+  `TOMLParseError` or accepts and round-trips byte-exactly, plus every
+  short multi-line string compared with `tomli`. Marked
   `slow`, so it is only picked up by `pytest -m slow` (`make fuzz`).
 - `tests/test_fuzz_mutation.py` — mutation fuzzer over the vendored
   `toml-test` corpus, and from an empty document: runs random edit
