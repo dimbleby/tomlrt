@@ -194,47 +194,28 @@ def render_dotted(parts: tuple[str, ...], seps: tuple[str, ...]) -> str:
 
 
 class CommaItem:
-    """One payload and its complete outgoing physical gap.
+    """One payload and the verbatim text up to the next item or bracket.
 
-    ``value before [comma after] following`` retains the authored comma
-    location. EOL text belongs to this payload, above-blocks to the next
-    payload, and blank-only text stays positional.
+    That gap holds the comma, if any, wherever its author put it. See
+    :mod:`tomlrt._comma_ops` for which side owns each part of a gap.
     """
 
-    __slots__ = ("after", "before", "following", "has_comma", "value")
+    __slots__ = ("gap", "value")
 
-    def __init__(
-        self,
-        value: Value,
-        before: str = "",
-        has_comma: bool = False,  # noqa: FBT001, FBT002
-        after: str = "",
-        following: str = "",
-    ) -> None:
+    def __init__(self, value: Value, gap: str = "") -> None:
         self.value = value
-        self.before = before
-        self.has_comma = has_comma
-        self.after = after
-        self.following = following
+        self.gap = gap
 
     def __deepcopy__(self, memo: dict[int, object]) -> Self:
         new = object.__new__(type(self))
         memo[id(self)] = new
         new.value = copy.deepcopy(self.value, memo)
-        new.before = self.before
-        new.has_comma = self.has_comma
-        new.after = self.after
-        new.following = self.following
+        new.gap = self.gap
         return new
-
-    def render_tail(self) -> str:
-        if self.has_comma:
-            return f"{self.before},{self.after}{self.following}"
-        return f"{self.before}{self.following}"
 
     def render_into(self, out: list[str]) -> None:
         self.value.render_into(out)
-        out.append(self.render_tail())
+        out.append(self.gap)
 
 
 class ArrayItem(CommaItem):
@@ -265,16 +246,10 @@ class InlineTableEntry(CommaItem):
         key_path: tuple[str, ...],
         pre_eq: str,
         post_eq: str,
-        before: str = "",
-        has_comma: bool = False,  # noqa: FBT001, FBT002
-        after: str = "",
-        following: str = "",
+        gap: str = "",
     ) -> None:
         self.value = value
-        self.before = before
-        self.has_comma = has_comma
-        self.after = after
-        self.following = following
+        self.gap = gap
         self.key_parts = key_parts
         self.key_seps = key_seps
         self.key_path = key_path
@@ -300,7 +275,7 @@ class InlineTableEntry(CommaItem):
             f"{self.pre_eq}={self.post_eq}"
         )
         self.value.render_into(out)
-        out.append(self.render_tail())
+        out.append(self.gap)
 
 
 _ItemT = TypeVar("_ItemT", bound=CommaItem)
@@ -310,8 +285,8 @@ class CommaValue(Generic[_ItemT]):
     """Shared backbone of `ArrayValue` and `InlineTableValue`.
 
     ``opening`` owns the gap before item zero, or all interior trivia when
-    empty. Each item owns one complete outgoing gap, including the final
-    item's closing pad. No gap is split across neighboring records.
+    empty. Each item owns the gap that follows it, the last one's running up
+    to the closing bracket.
     Concrete subclasses bind ``_ItemT`` and set the bracket ClassVars.
     """
 
@@ -380,14 +355,7 @@ class CommaValue(Generic[_ItemT]):
         """Search own-level trivia, excluding nested values and scalar lexemes."""
         if needle in self.opening:
             return True
-        for item in self.items:
-            if (
-                needle in item.following
-                or needle in item.after
-                or needle in item.before
-            ):
-                return True
-        return False
+        return any(needle in item.gap for item in self.items)
 
     def reset_multiline_cache(self) -> None:
         """Drop the memoised `is_multiline` result so it recomputes.
@@ -519,9 +487,7 @@ def retarget_value_newlines(v: Value, target: str) -> None:
         return
     v.opening = retarget_newlines(v.opening, target)
     for it in v.items:
-        it.following = retarget_newlines(it.following, target)
-        it.before = retarget_newlines(it.before, target)
-        it.after = retarget_newlines(it.after, target)
+        it.gap = retarget_newlines(it.gap, target)
         retarget_value_newlines(it.value, target)
 
 

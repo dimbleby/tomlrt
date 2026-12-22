@@ -1026,11 +1026,6 @@ def test_array_set_eol_on_last_item_with_trailing_comma() -> None:
 def test_array_set_eol_on_multiline_last_item_no_comma_no_blank_line() -> None:
     """Setting an EOL on the last item of a multi-line, no-trailing-comma
     array must not leak a blank line before ``]``.
-
-    Regression: the strip-downstream-NL pass was gated on
-    ``item.has_comma``, so for the no-comma terminal item the
-    structural NL in ``value.final_trivia`` was left in place, ending
-    up alongside the synthesised EOL's own NL.
     """
     doc = tomlrt.loads(
         td("""
@@ -1137,8 +1132,7 @@ def test_array_leading_and_trailing_comma_on_one_line_round_trips() -> None:
 
 
 def test_array_comma_first_eol_comment_read() -> None:
-    # A comma-first item carries has_comma=True but parks its EOL comment
-    # in `trailing`, before the comma. The view must still find it.
+    # A comma-first item has its EOL comment ahead of the comma.
     doc = tomlrt.loads(
         td("""
         a = [
@@ -1171,9 +1165,7 @@ def test_array_comma_first_eol_comment_replace_keeps_layout() -> None:
 
 
 def test_array_comma_first_eol_comment_add_to_uncommented_row() -> None:
-    # A comma-first row with no comment still parks its row break in
-    # `trailing`, before the comma. Adding a comment must attach it to the
-    # value's row there, not after the comma.
+    # The comment goes on the value's row, not after the comma.
     doc = tomlrt.loads(
         td("""
         a = [
@@ -1217,9 +1209,7 @@ def test_array_comma_first_eol_comment_delete_keeps_layout() -> None:
 
 
 def test_array_comma_first_leading_comment_read() -> None:
-    # A comma-first predecessor parks the next item's above-block in its
-    # own `trailing`, after the row break and ahead of the comma. The
-    # leading-comment view must still attribute it to the following item.
+    # A comment line ahead of the comma belongs to the item after it.
     doc = tomlrt.loads(
         td("""
         a = [
@@ -1427,11 +1417,6 @@ def test_array_first_item_leading_excludes_open_bracket_comment() -> None:
 def test_array_delete_eol_on_multiline_last_item_no_comma_keeps_break() -> None:
     """Deleting an EOL on the last item of a multi-line, no-trailing-comma
     array must keep the structural newline before ``]``.
-
-    Regression: the restore-downstream-NL pass was gated on
-    ``item.has_comma``, so for the no-comma terminal item the
-    structural NL the deleted EOL had been providing was simply
-    dropped — the closing bracket collapsed onto the value's line.
     """
     doc = tomlrt.loads(
         td("""
@@ -2296,11 +2281,8 @@ def test_array_leading_comments_set_on_inline_array_synthesises_indent() -> None
 
 
 def test_array_leading_comments_delitem_after_prior_eol() -> None:
-    """Regression for #122: ``del arr.leading_comments[i]`` for i > 0.
-
-    When the prior item carries an EOL comment, the structural newline
-    is hoisted into its ``post_comma_trivia``, so ``items[i].leading``
-    lacks a leading NL. The mutation path must handle that shape.
+    """Regression for #122: ``del arr.leading_comments[i]`` for i > 0,
+    when the prior item has an EOL comment.
     """
     src = td("""
         arr = [
@@ -3649,7 +3631,7 @@ def test_sort_snapshots_leading_blocks_before_moving_eol_comments() -> None:
         """)
 
 
-def test_sort_realigns_successor_when_comma_break_placement_changes() -> None:
+def test_sort_between_differently_placed_commas() -> None:
     doc = tomlrt.loads(
         td("""
         x = [
@@ -3665,9 +3647,8 @@ def test_sort_realigns_successor_when_comma_break_placement_changes() -> None:
         x = [
           1
          ,
-          2
-         , # eol two
-          3
+          2 # eol two
+         ,3
         ]
         """)
     assert dict(doc.array("x").comments) == {1: "eol two"}
@@ -3863,7 +3844,7 @@ def test_sort_combines_positional_blank_with_moved_comment() -> None:
         """)
 
 
-def test_tail_delete_keeps_pre_comma_space_before_eol() -> None:
+def test_tail_delete_takes_the_comma_from_before_an_eol() -> None:
     doc = tomlrt.loads(
         td("""
         x = [
@@ -3875,7 +3856,7 @@ def test_tail_delete_keeps_pre_comma_space_before_eol() -> None:
     del doc.array("x")[1]
     assert tomlrt.dumps(doc) == td("""
         x = [
-          1   # eol one
+          1 # eol one
         ]
         """)
 
@@ -3944,10 +3925,18 @@ def test_middle_delete_preserves_attached_lane_across_comma_eol() -> None:
     assert doc.array("x").leading_comments[1] == ("attached to two",)
 
 
-def test_middle_delete_realigns_comma_row_follower() -> None:
-    doc = tomlrt.loads("x = [1\n, 2, 3]\n")
+def test_middle_delete_on_a_shared_row_moves_the_next_item_up() -> None:
+    doc = tomlrt.loads(
+        td("""
+        x = [1
+        , 2, 3]
+        """)
+    )
     del doc.array("x")[1]
-    assert tomlrt.dumps(doc) == "x = [1\n,3]\n"
+    assert tomlrt.dumps(doc) == td("""
+        x = [1
+        , 3]
+        """)
 
 
 def test_tail_delete_drops_removed_block_before_eol_classification() -> None:
@@ -3965,7 +3954,7 @@ def test_tail_delete_drops_removed_block_before_eol_classification() -> None:
     assert tomlrt.dumps(doc) == td("""
         x = [
           3,
-          1 , # eol one
+          1, # eol one
         ]
         """)
     assert dict(doc.array("x").comments) == {1: "eol one"}
@@ -4724,11 +4713,7 @@ def test_array_sort_carrying_comment_to_head_no_trailing_ws_after_bracket() -> N
 
 
 def test_array_mutation_preserves_blank_before_bracket_with_trailing_ws() -> None:
-    # The closing-bracket gap (final_trivia) carries a deliberate blank line
-    # after a self-terminated item (it has an EOL comment), and that blank
-    # line's newline is masked behind the row's trailing indent ("  \n"). A
-    # structural mutation must preserve the blank line (we are
-    # format-preserving) rather than collapsing it or leaving a stray break.
+    # The blank line has trailing whitespace, and follows an EOL comment.
     doc = tomlrt.loads(
         td(
             """
@@ -5215,3 +5200,120 @@ def test_array_comma_first_leading_comment_on_a_packed_row() -> None:
             ]
         """)
     assert reparses(out) == {"x": [1, 2, 3]}
+
+
+def test_editing_beside_a_lone_comma_leaves_it_alone() -> None:
+    doc = tomlrt.loads(
+        td("""
+        a = [
+          1
+          , # one
+          2
+          , # two
+        ]
+        """)
+    )
+    array = doc.array("a")
+    assert dict(array.comments) == {0: "one", 1: "two"}
+    array.comments[0] = "uno"
+    array.append(3)
+    assert tomlrt.dumps(doc) == td("""
+        a = [
+          1
+          , # uno
+          2
+          , # two
+          3
+          ,
+        ]
+        """)
+
+
+def test_delete_between_lone_commas_keeps_the_surviving_items_rows() -> None:
+    doc = tomlrt.loads(
+        td("""
+        a = [
+          0 # zero
+          , # keep
+          1
+          , # gone
+          2
+        ]
+        """)
+    )
+    del doc.array("a")[1]
+    assert tomlrt.dumps(doc) == td("""
+        a = [
+          0 # zero
+          , # keep
+          2
+        ]
+        """)
+
+
+def test_delete_drops_both_comments_of_the_removed_entry() -> None:
+    doc = tomlrt.loads(
+        td("""
+        t = {
+          a = 0
+          , b = 1 # gone
+          , # gone too
+          c = 2
+        }
+        """)
+    )
+    del doc.table("t")["b"]
+    assert tomlrt.dumps(doc) == td("""
+        t = {
+          a = 0
+          ,
+          c = 2
+        }
+        """)
+
+
+def test_clear_drops_both_comments_of_the_last_item() -> None:
+    doc = tomlrt.loads(
+        td("""
+        a = [
+          1 # one
+          , # and its comma
+          # end
+        ]
+        """)
+    )
+    doc.array("a").clear()
+    assert tomlrt.dumps(doc) == td("""
+        a = [
+          # end
+        ]
+        """)
+
+
+def test_copy_dotted_table_keeps_rows_beside_a_lone_comma() -> None:
+    doc = tomlrt.loads(
+        td("""
+        t = {
+          g.a = 0 # zero
+          , # keep
+          other = 1
+          , # gone
+          g.b = 2
+        }
+        """)
+    )
+    doc["copy"] = doc.table("t").table("g")
+    assert tomlrt.dumps(doc) == td("""
+        t = {
+          g.a = 0 # zero
+          , # keep
+          other = 1
+          , # gone
+          g.b = 2
+        }
+        copy = {
+          a = 0 # zero
+          , # keep
+          b = 2
+        }
+        """)

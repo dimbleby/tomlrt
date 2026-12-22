@@ -33,17 +33,14 @@ import re
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from tomlrt._comma_ops import Boundary, set_seam_eol_channel
+from tomlrt._comma_ops import Gap
 from tomlrt._errors import TOMLError
 from tomlrt._scalar import _STRING_ESCAPES
 from tomlrt._slots import KVSlot, StructuralHeaderSlot, ensure_terminator
 from tomlrt._trivia import (
-    leading_break,
     leading_ws,
     retarget_newlines,
     separator_end,
-    split_eol_section,
-    split_item_above,
     split_line,
     split_lines,
     strip_trailing_ws,
@@ -55,12 +52,11 @@ from tomlrt._values import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Sequence
+    from collections.abc import Callable, Iterable
 
     from tomlrt._slots import Slot
     from tomlrt._values import (
         ArrayValue,
-        CommaItem,
         InlineTableValue,
         Value,
     )
@@ -195,50 +191,25 @@ def _canon_comment_text(text: str) -> str:
     return "# " + body if body else "#"
 
 
-def _canon_trivia_text(
-    t: str,
-    *,
-    comments: bool,
-    comment_indent: str = "",
-    first_line_is_eol: bool = False,
-) -> str:
-    r"""Return ``t`` with its content normalised.
+def _canon_trivia_text(t: str, *, comments: bool, comment_indent: str = "") -> str:
+    """Return ``t`` with its lines normalised.
 
-    Strips trailing whitespace from blank lines; full-line comments drop
-    pre-comment whitespace, restamped to ``comment_indent`` for
-    multi-line inline elements.
-
-    ``first_line_is_eol`` restricts EOL context to the text before the
-    first newline, for bracket pads whose opening row holds a row-
-    attached EOL comment. Comment text is rewritten via
+    Strips trailing whitespace, collapses runs of blank lines, and restamps
+    comments with ``comment_indent``. Comment text is rewritten via
     :func:`_canon_comment_text` when ``comments`` is true; newline
     retargeting is left to the caller.
     """
-    if "\n" not in t and "\r" not in t and "#" not in t:
-        # No comment to rewrite, and no line terminator, so no complete
-        # line whose trailing whitespace could be stripped: the walk
-        # below would rebuild ``t`` unchanged.
-        return t
     out: list[str] = []
-    in_eol = first_line_is_eol
     previous_line_blank = False
     for line in split_lines(t):
         pre, comment, term = split_line(line)
         if comment:
-            if not in_eol:
-                pre = comment_indent
-            out.append(pre + (_canon_comment_text(comment) if comments else comment))
+            out.append(comment_indent)
+            out.append(_canon_comment_text(comment) if comments else comment)
             out.append(term)
-            previous_line_blank = False
-        elif term:
-            content = pre.rstrip(" \t")
-            line_blank = not in_eol and not content
-            if not (line_blank and previous_line_blank):
-                out.append(content + term)
-            previous_line_blank = line_blank
-        else:
-            out.append(pre)
-        in_eol = False
+        elif not previous_line_blank:
+            out.append(pre.strip(" \t") + term)
+        previous_line_blank = not comment
     return "".join(out)
 
 
@@ -460,13 +431,7 @@ def _canon_multiline_shape(
     item_indent: str,
     outer_indent: str,
 ) -> None:
-    """Apply multi-line canonical shape to ``v``.
-
-    Harvests above-item comments before reshaping their boundaries.
-    Comment-free values need no harvest: their pads are rebuilt from
-    ``nl`` and indentation alone. Each pad canonicalises any carried
-    text as it is composed. Nested values are untouched.
-    """
+    """Apply multi-line canonical shape to ``v``, leaving nested values alone."""
     items = v.items
     if not v.has_own_comment():
         _layout_without_comments(
@@ -476,105 +441,54 @@ def _canon_multiline_shape(
             trailing_comma=options.multiline_trailing_comma,
         )
         return
-    above_blocks = []
-    for i in range(len(items)):
-        boundary = Boundary.capture(v, i)
-        above_blocks.append(_format_above_block(boundary.above))
-        boundary.remove_above().restore(v, i)
-    last_row_closed = _canon_multi_line_items(
-        items,
-        above_blocks=above_blocks,
+    count = len(items)
+    opening = Gap(v.opening)
+    pre, comment, _term = split_line(opening.head)
+    v.opening = _canon_gap(
+        opening,
+        pre + _canon_comment(comment, options) if comment else "",
         nl=nl,
-        indent=item_indent,
         options=options,
+        comment_indent=item_indent,
+        indent=item_indent if items else outer_indent,
     )
-    if items:
-        head_eol, _ = split_eol_section(v.opening)
-        head_above = above_blocks[0]
-        v.opening = _compose_pad(
-            head_eol=head_eol,
-            above=head_above,
+    for k, item in enumerate(items, 1):
+        gap = Gap(item.gap)
+        row = "," if k < count or options.multiline_trailing_comma else ""
+        if comment := gap.take_comment(nl).lstrip():
+            row += " " * options.eol_comment_spaces + _canon_comment(comment, options)
+        item.gap = _canon_gap(
+            gap,
+            row,
             nl=nl,
-            trailing_indent=item_indent,
-            comment_indent=item_indent,
             options=options,
-        )
-        # Unlike the opening pad, the closing pad has no bracket-EOL first
-        # line, so split it as an item boundary rather than treating its
-        # leading comment as bracket framing.
-        final_above = _format_above(
-            items[-1].following,
-            row_already_closed=last_row_closed,
-        )
-        items[-1].following = _compose_pad(
-            head_eol="",
-            above=final_above,
-            nl=nl,
-            trailing_indent=outer_indent,
             comment_indent=item_indent,
-            options=options,
-            row_already_closed=last_row_closed,
-        )
-    else:
-        # An empty multi-line value carries all of its trivia
-        # (bracket-EOL + above-block + closing pad) in its opening text.
-        final_eol, rest = split_eol_section(v.opening)
-        body = rest if final_eol else rest[leading_break(rest) :]
-        final_above = _format_above_block(strip_trailing_ws(body))
-        v.opening = _compose_pad(
-            head_eol=final_eol,
-            above=final_above,
-            nl=nl,
-            trailing_indent=outer_indent,
-            comment_indent=item_indent,
-            options=options,
+            indent=item_indent if k < count else outer_indent,
         )
 
 
-def _format_above(t: str, *, row_already_closed: bool) -> str:
-    """Return an above-item block with any authored separator it owns.
-
-    When the upstream EOL channel already closed the row, the leading
-    newline belongs to the blank-line separator rather than the row
-    terminator, so keep it with the above block.
-    """
-    head, above, _ = split_item_above(t)
-    if "#" not in above:
-        return ""
-    return head + above if row_already_closed else above
-
-
-def _format_above_block(block: str) -> str:
-    """Keep an authored logical above-block only when it has comments."""
-    return block if "#" in block else ""
-
-
-def _compose_pad(
+def _canon_gap(
+    gap: Gap,
+    row: str,
     *,
-    head_eol: str,
-    above: str,
     nl: str,
-    trailing_indent: str,
-    comment_indent: str,
     options: FormatOptions,
-    row_already_closed: bool = False,
+    comment_indent: str,
+    indent: str,
 ) -> str:
-    r"""Compose and canonicalise a pad from EOL, above-block, and indent.
+    """Follow ``row`` with the gap's comment lines, if any, and an indent."""
+    above = ""
+    if "#" in gap.above:
+        above = _canon_trivia_text(
+            retarget_newlines(gap.above, nl),
+            comments=options.normalize_comments,
+            comment_indent=comment_indent,
+        )
+    return row + nl + above + indent
 
-    Skips the structural newline when ``head_eol`` or the upstream item
-    EOL channel already closed the row. Closing-bracket pads indent their
-    comments with the items, independently of the bracket's own indent.
-    """
-    head = head_eol if head_eol or row_already_closed else nl
-    text = head + above + trailing_indent
-    if not head_eol and not above:
-        return text
-    return _canon_trivia_text(
-        retarget_newlines(text, nl),
-        comments=options.normalize_comments,
-        comment_indent=comment_indent,
-        first_line_is_eol=bool(head_eol) or not row_already_closed,
-    )
+
+def _canon_comment(comment: str, options: FormatOptions) -> str:
+    return _canon_comment_text(comment) if options.normalize_comments else comment
 
 
 def _layout_without_comments(
@@ -591,119 +505,10 @@ def _layout_without_comments(
         item_pad = " "
     else:
         v.opening = item_pad if n else closing_pad
-    for k, seam in enumerate(v.items, 1):
-        seam.following = item_pad if k < n else closing_pad
-        seam.before = ""
-        seam.after = ""
-        seam.has_comma = k < n or trailing_comma
-
-
-def _canon_multi_line_items(
-    items: Sequence[CommaItem],
-    *,
-    above_blocks: Sequence[str],
-    nl: str,
-    indent: str,
-    options: FormatOptions,
-) -> bool:
-    r"""Canonicalise per-item trivia for a multi-line inline value.
-
-    Returns whether the last item's EOL channel closed its row, so the
-    caller can avoid adding a duplicate closing-pad newline.
-
-    Item 0's structural pad lives in the opening seam.
-    Later items keep their above-item comment block but get
-    canonical newline+indent, suppressed when the previous item's
-    upstream EOL channel already closed the row.
-
-    ``above_blocks`` is already filtered to the blocks worth keeping,
-    so an entry is empty unless it carries a comment.
-    """
-    row_closed = False
-    count = len(items)
-    trailing_comma = options.multiline_trailing_comma
-    # A row with no above-block always wants the same pad, so ask for
-    # both of its answers once rather than rebuilding them per item.
-    open_pad = _compose_pad(
-        head_eol="",
-        above="",
-        nl=nl,
-        trailing_indent=indent,
-        comment_indent=indent,
-        options=options,
-    )
-    closed_pad = _compose_pad(
-        head_eol="",
-        above="",
-        nl=nl,
-        trailing_indent=indent,
-        comment_indent=indent,
-        options=options,
-        row_already_closed=True,
-    )
-    for k, seam in enumerate(items, 1):
-        # Changing comma state may shift comments across the comma;
-        # read both channels before clearing them.
-        trailing, post_comma = seam.before, seam.after
-        seam.has_comma = k < count or trailing_comma
-        row_closed = False
-        if trailing or post_comma:
-            seam.before = seam.after = ""
-            if "#" in trailing or "#" in post_comma:
-                _write_item_eol(
-                    seam,
-                    [
-                        comment
-                        for trivia in (trailing, post_comma)
-                        for line in split_lines(trivia)
-                        if (comment := split_line(line)[1])
-                    ],
-                    nl=nl,
-                    options=options,
-                    indent=indent,
-                )
-                row_closed = True
-        if k < count:
-            above = above_blocks[k]
-            if above:
-                seam.following = _compose_pad(
-                    head_eol="",
-                    above=above,
-                    nl=nl,
-                    trailing_indent=indent,
-                    comment_indent=indent,
-                    options=options,
-                    row_already_closed=row_closed,
-                )
-            else:
-                seam.following = closed_pad if row_closed else open_pad
-    return row_closed
-
-
-def _write_item_eol(
-    item: CommaItem,
-    comments: Sequence[str],
-    *,
-    nl: str,
-    options: FormatOptions,
-    indent: str,
-) -> None:
-    r"""Write ``comments`` onto the item's EOL channel, closing its row.
-
-    The first comment stays on the item row; further comments occupy indented
-    lines below it. Callers only reach here with comments to write; a row
-    with none stays open for the next item's leading pad to terminate.
-    """
-    separator = " " * options.eol_comment_spaces
-    if options.normalize_comments:
-        comments = [_canon_comment_text(c) for c in comments]
-    set_seam_eol_channel(
-        item,
-        "".join(
-            f"{separator if k == 0 else indent}{comment}{nl}"
-            for k, comment in enumerate(comments)
-        ),
-    )
+    for item in v.items:
+        item.gap = "," + item_pad
+    if n:
+        v.items[-1].gap = ("," if trailing_comma else "") + closing_pad
 
 
 def set_comma_value_multiline(
@@ -736,22 +541,9 @@ def set_comma_value_multiline(
             outer_indent=_value_row_in_slot(host, value),
         )
     else:
-        for i, it in enumerate(value.items):
-            if (
-                value_has_any_comment(it.value)
-                or "#" in it.before
-                or "#" in it.after
-                or (i > 0 and "#" in value.items[i - 1].following)
-            ):
-                msg = (
-                    "cannot collapse to single line: "
-                    "items contain EOL or leading comments"
-                )
-                raise TOMLError(msg)
-        if "#" in value.opening or (value.items and "#" in value.items[-1].following):
+        if value_has_any_comment(value):
             msg = (
-                "cannot collapse to single line: "
-                "header or trailing trivia contains comments"
+                "cannot collapse to single line: EOL or leading comments would be lost"
             )
             raise TOMLError(msg)
         _layout_without_comments(value)
@@ -778,9 +570,8 @@ def _scan_rows(
         row, found = _scan_rows(it.value, target, row)
         if found:
             return row, True
-        tail = it.render_tail()
-        if "\n" in tail:
-            row = tail
+        if "\n" in it.gap:
+            row = it.gap
     return row, False
 
 

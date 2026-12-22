@@ -18,9 +18,9 @@ from typing import TYPE_CHECKING
 from tomlrt._comma_ops import (
     _value_indent,
     _value_newline,
-    detect_style,
     project_layout,
     reorder_owned,
+    separator,
     splice_in,
     splice_out,
 )
@@ -91,10 +91,7 @@ def copy_dotted_table(table: Container) -> InlineTableValue:
                 item.key_path[depth:],
                 item.pre_eq,
                 item.post_eq,
-                item.before,
-                item.has_comma,
-                item.after,
-                item.following,
+                item.gap,
             )
         )
     value = InlineTableValue(entries, source.opening)
@@ -137,8 +134,7 @@ def append_entry(t: Container, key: str, new_value: Value) -> None:
         eq_pre,
         eq_post,
     )
-    style = detect_style(iv)
-    splice_in(iv, new_entry, style, root._doc_newline)  # noqa: SLF001
+    splice_in(iv, new_entry, separator(iv), root._doc_newline)  # noqa: SLF001
     iv.record_entry(new_entry)
 
 
@@ -155,12 +151,12 @@ def overwrite_entry(t: Container, key: str, new_value: Value) -> None:
     if entry is not None:
         entry.value = new_value
         return
-    keep_pad = None if iv.is_multiline() else (iv.opening, iv.items[-1].following)
+    keep_pad = None if iv.is_multiline() else (iv.opening, iv.items[-1].gap)
     indices = _subtree_entry_indices(iv, full_path, dict.__getitem__(t, key))
     _remove_entries(iv, indices, root._doc_newline)  # noqa: SLF001
     append_entry(t, key, new_value)
     if keep_pad is not None:
-        iv.opening, iv.items[-1].following = keep_pad
+        iv.opening, iv.items[-1].gap = keep_pad
 
 
 def delete_entry(t: Container, key: str) -> None:

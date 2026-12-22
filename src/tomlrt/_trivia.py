@@ -9,18 +9,7 @@ operations.
 
 from __future__ import annotations
 
-import re
 from typing import Final
-
-# The row-attached end-of-line section: inline whitespace, a comment,
-# and that row's terminator.
-_RE_EOL_SECTION: Final = re.compile(r"[ \t]*#[^\r\n]*(?:\r?\n)?")
-
-# A row break: optional inline whitespace then a line terminator.
-_RE_BREAK: Final = re.compile(r"[ \t]*\r?\n")
-
-# A line terminator.
-_RE_NEWLINE: Final = re.compile(r"\r?\n")
 
 _WS: Final = " \t"
 
@@ -52,16 +41,6 @@ def leading_has_blank_line(leading: str) -> bool:
             return True
         start = nl + 1
     return False
-
-
-def leading_break(t: str) -> int:
-    r"""Length of the row break at the start of ``t``, or 0 if there is none.
-
-    Whitespace is skipped first, so a trailing run from the previous
-    row (``1,  \n``) does not mask the break.
-    """
-    m = _RE_BREAK.match(t)
-    return m.end() if m is not None else 0
 
 
 def split_lines(t: str) -> list[str]:
@@ -139,8 +118,8 @@ def indent_from_trivia(t: str) -> str:
 def restamp_bracket_pad_for_first(ft: str) -> tuple[str, str]:
     r"""Reframe an empty bracket pad ahead of inserting the first item.
 
-    An empty value has a single seam; return the opening and closing
-    pads that ownership should become once an item sits between them.
+    Return the opening and closing pads that it becomes once an item sits
+    between them.
     """
     if not ft:
         return "", ""
@@ -160,8 +139,8 @@ def emptied_bracket_pad(opening: str, closing: str) -> str:
     removed item's indent or a bracket-EOL comment. Without comments,
     drop the trailing whitespace run so the closing pad supplies the
     canonical empty ``[\n]`` / ``{\n}`` newline. With one, retain the
-    surviving block in the sole seam, matching how ``[ # tail\n]``
-    parses when empty so the next append can re-stamp it.
+    surviving block, matching how ``[ # tail\n]`` parses when empty so
+    the next append can re-stamp it.
     """
     if "#" not in opening:
         return opening.rstrip(" \t\r\n") + closing
@@ -173,52 +152,14 @@ def emptied_bracket_pad(opening: str, closing: str) -> str:
     return opening + closing
 
 
-def split_item_above(t: str) -> tuple[str, str, str]:
-    """Split an item-leading region into ``(head_pad, above, tail_pad)``.
-
-    ``head_pad`` is the leading newline, ``tail_pad`` the trailing
-    value-indent, ``above`` the comment block between them.
-
-    For ``seams[i].following`` (i >= 1), where there is no bracket and
-    the leading newline may have been hoisted onto item ``i-1``'s EOL
-    section.
-    """
-    m = _RE_NEWLINE.match(t)
-    head = m.group() if m is not None else ""
-    t = t[len(head) :]
-    tail = trailing_ws(t)
-    return head, t[: len(t) - len(tail)], tail
-
-
-def split_eol_section(t: str) -> tuple[str, str]:
-    """Split ``t`` into the inline EOL section and the structural rest.
-
-    The EOL section is row-attached: inline whitespace, an EOL comment,
-    and that row's terminating newline. Anything beyond -- further
-    newlines, indent, above-item blocks -- is structural and belongs to
-    the *next* item's leading.
-    """
-    # The pattern cannot match without a `#`, and most trivia has none;
-    # asking the string directly is much cheaper than starting the engine.
-    if "#" not in t:
-        return "", t
-    m = _RE_EOL_SECTION.match(t)
-    if m is None:
-        return "", t
-    return t[: m.end()], t[m.end() :]
-
-
 __all__ = [
     "emptied_bracket_pad",
-    "leading_break",
     "leading_has_blank_line",
     "leading_ws",
     "newline_at",
     "restamp_bracket_pad_for_first",
     "retarget_newlines",
     "separator_end",
-    "split_eol_section",
-    "split_item_above",
     "split_line",
     "split_lines",
     "strip_trailing_ws",

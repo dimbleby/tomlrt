@@ -338,10 +338,7 @@ def _inline_value(
             array.items.append(
                 ArrayItem(
                     _inline_value(sub, nl, scalar_memo),
-                    "",
-                    i != last,
-                    "",
-                    " " if i != last else "",
+                    ", " if i != last else "",
                 )
             )
         return array
@@ -359,10 +356,7 @@ def _inline_value(
                     key_path,
                     " ",
                     " ",
-                    "",
-                    i != last,
-                    "",
-                    " ",
+                    ", " if i != last else " ",
                 )
             )
         pad = InlineTableValue._single_line_pad if items else ""  # noqa: SLF001

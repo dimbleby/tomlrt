@@ -342,11 +342,8 @@ def test_delete_wide_inline_dotted_group(benchmark: BenchmarkFixture) -> None:
 def _inline_array(rows: int) -> str:
     """A multi-line inline array carrying a comment on every row.
 
-    Editing one of these is what drives the boundary machinery in
-    `_comma_ops`: every insert or delete captures, composes and restores
-    the trivia seam spanning the items either side of it. The comments
-    matter -- a seam with a comment in it takes the whole `Boundary`
-    path rather than the blank-only shortcut.
+    Every insert or delete has to split and rejoin the gaps either side,
+    and give each comment to the right item.
     """
     return (
         "items = [\n" + "".join(f"    {i},  # item {i}\n" for i in range(rows)) + "]\n"
@@ -374,6 +371,18 @@ def test_insert_into_inline_array(benchmark: BenchmarkFixture) -> None:
             arr.insert(0, i)
 
     benchmark.pedantic(work, setup=_parsed(_inline_array(500)), rounds=100)
+
+
+def test_append_to_flush_left_array(benchmark: BenchmarkFixture) -> None:
+    """Rows with no indent must not be scanned for one on every append."""
+    src = "items = [\n" + "".join(f"{i},\n" for i in range(2_000)) + "]\n"
+
+    def work(doc: Document) -> None:
+        arr = doc.array("items")
+        for i in range(200):
+            arr.append(i)
+
+    benchmark.pedantic(work, setup=_parsed(src), rounds=50)
 
 
 def test_append_nested_list_to_inline_array(benchmark: BenchmarkFixture) -> None:

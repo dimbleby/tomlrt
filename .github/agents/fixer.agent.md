@@ -102,8 +102,8 @@ to `status: blocked` with the reason and do not leave partial source changes.
 - Preserve the slot stream as the source of physical order and keep refs,
   indexes, ownership, and body-tail caches synchronized through the existing
   primitives.
-- Preserve comma-boundary trivia ownership through `Boundary` and the shared
-  comma operations rather than adding array/table-specific layout logic.
+- Preserve comma-gap trivia ownership through `Gap` and the shared comma
+  operations rather than adding array/table-specific layout logic.
 
 When complete, set the entry to `status: fixed` and append:
 

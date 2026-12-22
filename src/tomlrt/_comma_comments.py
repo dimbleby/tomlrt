@@ -1,8 +1,8 @@
 """Flavour-agnostic comment plumbing shared by inline arrays and tables.
 
 Both `Array` (int-keyed) and inline-table (str-keyed) comment views
-operate on the same `CommaValue` / `CommaItem` trivia model (see
-`CommaValue` for the canonical ownership rules), so the per-item read /
+operate on the same `CommaValue` gaps (see :mod:`tomlrt._comma_ops` for
+who owns which part of one), so the per-item read /
 write of EOL comments and above-item comment blocks lives here once.
 """
 
@@ -11,6 +11,7 @@ from __future__ import annotations
 import sys
 from abc import ABC, abstractmethod
 from collections.abc import MutableMapping
+from functools import partial
 from typing import TYPE_CHECKING, Generic, TypeVar
 
 if sys.version_info >= (3, 12):
@@ -18,15 +19,7 @@ if sys.version_info >= (3, 12):
 else:  # pragma: no cover -- backport for Python < 3.12
     from typing_extensions import override
 
-from tomlrt._comma_ops import (
-    Boundary,
-    _value_indent,
-    reindent_as_leader,
-    seam_eol_channel,
-    seam_eol_on_before,
-    set_seam_eol_channel,
-    shift_breaks,
-)
+from tomlrt._comma_ops import _value_indent, get_gap, set_gap
 from tomlrt._comment_text import (
     _encode_comment,
     _extract_leading_comments,
@@ -37,7 +30,7 @@ from tomlrt._comment_text import (
     _validate_comment_seq,
     _validate_comment_str,
 )
-from tomlrt._trivia import leading_break, split_eol_section, split_lines
+from tomlrt._trivia import leading_ws, split_lines
 from tomlrt._values import CommaItem
 
 if TYPE_CHECKING:
@@ -52,83 +45,35 @@ _EntriesT = TypeVar("_EntriesT", bound="tuple[str | None, ...]")
 
 
 # ---------------------------------------------------------------------------
-# EOL comments
+# Per-item reads and writes
 # ---------------------------------------------------------------------------
 
 
-def _item_eol(item: CommaItem) -> str | None:
-    """Decoded EOL comment on ``item``, or None."""
-    eol, _rest = split_eol_section(seam_eol_channel(item))
-    return _line_to_comment(eol) if eol else None
+def _read_eol(value: CommaValue[_ItemT], idx: int) -> str | None:
+    """Decoded EOL comment on item ``idx``, or None."""
+    return _line_to_comment(get_gap(value, idx + 1).comment)
 
 
-def _set_eol_raw(value: CommaValue[_ItemT], idx: int, raw_text: str, nl: str) -> None:
-    """Stamp a raw (already-encoded) EOL comment onto item ``idx``.
-
-    The synthesised EOL section ends with its own newline, so the
-    structural newline that previously terminated the item's line must
-    be removed to avoid duplication. Depending on layout, it lives:
-
-    * inside ``target`` — handled by the ``rest`` strip below;
-    * in the outgoing seam's ``following`` channel.
-    """
-    item = value.items[idx]
-    existing_eol, rest = split_eol_section(seam_eol_channel(item))
-    if not existing_eol:
-        if rest.startswith(("\n", "\r\n")):
-            rest = rest[2:] if rest[0] == "\r" else rest[1:]
-        else:
-            nxt = item.following
-            if leading_break(nxt):
-                # Replace the following row break, including its leading padding.
-                nxt = shift_breaks(nxt, -1, nl)
-            else:
-                # Reindent the shared-row follower using the original rows.
-                # Sample before either write changes them.
-                indent = _value_indent(value)
-                nxt = reindent_as_leader(nxt, indent)
-            item.following = nxt
-    set_seam_eol_channel(item, f" {raw_text}{nl}{rest}")
+def _set_eol(value: CommaValue[_ItemT], idx: int, comment: str, nl: str) -> None:
+    gap = get_gap(value, idx + 1)
+    gap.set_comment(f" {comment}", nl, partial(_value_indent, value))
+    set_gap(value, idx + 1, gap)
 
 
-def _del_eol(value: CommaValue[_ItemT], idx: int, nl: str) -> None:
-    """Remove the EOL comment on item ``idx``, which is known to have one."""
-    item = value.items[idx]
-    eol, rest = split_eol_section(seam_eol_channel(item))
-    assert eol, "caller checks for an EOL comment first"
-    if item.has_comma and seam_eol_on_before(item):
-        # The eol section's terminating newline is this row's break and
-        # the comma follows it. Keep the break (drop only whitespace +
-        # comment) and leave the next item alone.
-        item.before = nl + rest
-        return
-    # Non-comma-first: the row break lived inside the eol section. Drop the
-    # whole section and re-home the break (plus any structural rest) onto the
-    # downstream holder, mirroring _set_eol_raw in reverse. A bare break left
-    # in the item's own channel renders identically but desyncs from a fresh
-    # parse: reorder_owned treats that channel as positional and would orphan
-    # a later item's EOL comment onto its own line.
-    set_seam_eol_channel(item, "")
-    item.following = nl + rest + item.following
-
-
-# ---------------------------------------------------------------------------
-# Above-item comment blocks
-# ---------------------------------------------------------------------------
+def _clear_eol(value: CommaValue[_ItemT], idx: int) -> None:
+    gap = get_gap(value, idx + 1)
+    gap.set_comment("")
+    set_gap(value, idx + 1, gap)
 
 
 def _read_above_block(value: CommaValue[_ItemT], idx: int) -> tuple[str | None, ...]:
-    """Decoded full block in item ``idx``'s above-region."""
-    boundary = Boundary.capture(value, idx)
-    return tuple(_line_to_comment(line) for line in split_lines(boundary.above))
+    """Decoded full block above item ``idx``."""
+    return tuple(_line_to_comment(x) for x in split_lines(get_gap(value, idx).above))
 
 
 def _read_above_comments(value: CommaValue[_ItemT], idx: int) -> tuple[str, ...]:
-    """Decoded attached comment run in item ``idx``'s above-region."""
-    block = Boundary.capture(value, idx).attached_above
-    if block is None:
-        return ()
-    return _extract_leading_comments(block)
+    """Decoded comment run attached to the top of item ``idx``."""
+    return _extract_leading_comments(get_gap(value, idx).lower)
 
 
 def _set_above_block(
@@ -137,40 +82,24 @@ def _set_above_block(
     block: tuple[str | None, ...],
     nl: str,
     ind: str,
+    kept: str = "",
 ) -> None:
-    """Replace the full block in item ``i``'s above-region."""
-    boundary = Boundary.capture(value, i)
-    rendered = _render_comment_lines(block, nl, ind)
-    boundary.set_above(rendered, nl, ind).restore(value, i)
+    """Replace the full block above item ``i``, below any ``kept`` lines."""
+    gap = get_gap(value, i)
+    gap.set_above(kept + _render_comment_lines(block, nl, ind), nl, lambda: ind)
+    if block and not leading_ws(gap.tail):
+        # Line the item up with its comment.
+        gap.tail = ind + gap.tail
+    set_gap(value, i, gap)
 
 
 def _set_attached_comments(
-    value: CommaValue[_ItemT],
-    i: int,
-    comments: tuple[str, ...],
-    nl: str,
-    ind: str,
+    value: CommaValue[_ItemT], i: int, comments: tuple[str, ...], nl: str, ind: str
 ) -> None:
     """Replace only the attached comment run, preserving earlier lines."""
-    boundary = Boundary.capture(value, i)
-    part = boundary.attached_above or boundary.target_above
-    above, _attached, _indent = _split_attached_block(part)
-    rendered = _render_comment_lines(comments, nl, ind)
-    boundary.set_attached(above + rendered, nl, ind).restore(value, i)
-
-
-def _clear_attached_comments(value: CommaValue[_ItemT], i: int) -> None:
-    """Strip the attached comment run while preserving earlier lines."""
-    boundary = Boundary.capture(value, i)
-    part = boundary.attached_above
-    assert part is not None
-    above, _attached, _indent = _split_attached_block(part)
-    boundary.set_attached(above, "\n", "").restore(value, i)
-
-
-def _clear_above_block(value: CommaValue[_ItemT], i: int) -> None:
-    """Strip the full block from item ``i``'s above-region; keep framing."""
-    Boundary.capture(value, i).remove_above().restore(value, i)
+    gap = get_gap(value, i)
+    kept, _attached, _indent = _split_attached_block(gap.lower)
+    _set_above_block(value, i, comments, nl, ind, gap.upper + kept)
 
 
 # ---------------------------------------------------------------------------
@@ -294,8 +223,8 @@ class _CommaView(
 
     @override
     def clear(self) -> None:
-        # Deleting an EOL may reveal another on the same item.
         for _key, idx in self._a.indexed_candidates():
+            # A lone comma can have a comment of its own.
             while self._get(idx) is not None:
                 self._clear(idx)
 
@@ -336,7 +265,7 @@ class CommaEolView(_CommaView[_KeyT, str, _ItemT]):
 
     @override
     def _get(self, idx: int) -> str | None:
-        return _item_eol(self._a.value().items[idx])
+        return _read_eol(self._a.value(), idx)
 
     @override
     def __setitem__(self, key: _KeyT, value: str) -> None:
@@ -347,11 +276,11 @@ class CommaEolView(_CommaView[_KeyT, str, _ItemT]):
         assert idx is not None
         self._a.promote()
         # Promotion preserves item order, so the resolved index is stable.
-        _set_eol_raw(self._a.value(), idx, _encode_comment(value), self._a.newline())
+        _set_eol(self._a.value(), idx, _encode_comment(value), self._a.newline())
 
     @override
     def _clear(self, idx: int) -> None:
-        _del_eol(self._a.value(), idx, self._a.newline())
+        _clear_eol(self._a.value(), idx)
 
 
 class CommaLeadingView(_CommaView[_KeyT, "tuple[str, ...]", _ItemT]):
@@ -370,7 +299,7 @@ class CommaLeadingView(_CommaView[_KeyT, "tuple[str, ...]", _ItemT]):
 
     @override
     def _clear(self, idx: int) -> None:
-        _clear_attached_comments(self._a.value(), idx)
+        _set_attached_comments(self._a.value(), idx, (), "", "")
 
 
 class CommaLeadingBlockView(_CommaView[_KeyT, "tuple[str | None, ...]", _ItemT]):
@@ -391,7 +320,7 @@ class CommaLeadingBlockView(_CommaView[_KeyT, "tuple[str | None, ...]", _ItemT])
 
     @override
     def _clear(self, idx: int) -> None:
-        _clear_above_block(self._a.value(), idx)
+        _set_above_block(self._a.value(), idx, (), "", "")
 
 
 __all__ = [
