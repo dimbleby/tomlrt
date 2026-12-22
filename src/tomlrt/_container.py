@@ -613,7 +613,9 @@ class Container(_View, dict[str, Any]):
         # `_validate_input` accepts and the branches above declined is
         # structural.
         assert isinstance(value, (Container, AoT))
-        value = _snapshot_for_overlapping_install(self, key, value)
+        if _layout_ops.contains(value, self):
+            # Unlinking the old value would remove part of this source.
+            value = _clone_private_layout(value)
         with _layout_ops.reposition_install(self, key) as replacement:
             replacement.promotion = self._insert_new(key, value, capture)
 
@@ -645,10 +647,6 @@ class Container(_View, dict[str, Any]):
 
         Detached roots move with their live views; owned sources are copied.
         """
-        snapshot = _snapshot_for_overlapping_install(self, key, value)
-        if snapshot is not value:
-            assert isinstance(snapshot, AoT)
-            return _layout_ops.clone_headered_layout(self, key, snapshot)
         if not _can_adopt(value, self._attached_doc):
             return _layout_ops.clone_headered_layout(self, key, value)
         if value._layout_root is not None and value:  # noqa: SLF001
@@ -662,24 +660,20 @@ class Container(_View, dict[str, Any]):
         """Install ``source`` (a section-flavoured Table) under ``key``.
 
         As with AoTs, synthesize factories, adopt private layout, and clone
-        public sources. Overlapping sources are snapshotted before moving.
+        public sources.
         """
-        snapshot = _snapshot_for_overlapping_install(self, key, source)
-        assert isinstance(snapshot, Container)
-        value: Container = snapshot
-        src_root = value._layout_root
-        if src_root is None:
-            assert isinstance(value, Table), "a section factory must be a Table"
-            _layout_ops.attach_section_at(self, (key,), value, capture=capture)
-        elif _can_adopt(value, self._attached_doc):
-            if value._header is not None:
-                _layout_ops.adopt_private_block(self, key, value)
+        if source._layout_root is None:
+            assert isinstance(source, Table), "a section factory must be a Table"
+            _layout_ops.attach_section_at(self, (key,), source, capture=capture)
+        elif _can_adopt(source, self._attached_doc):
+            if source._header is not None:
+                _layout_ops.adopt_private_block(self, key, source)
             else:
-                _layout_ops.adopt_private_implicit(self, key, value)
-        elif value._header is not None or isinstance(value, Document):
-            _layout_ops.clone_headered_layout(self, key, value)
+                _layout_ops.adopt_private_implicit(self, key, source)
+        elif source._header is not None or isinstance(source, Document):
+            _layout_ops.clone_headered_layout(self, key, source)
         else:
-            _layout_ops.clone_implicit_section(self, key, value)
+            _layout_ops.clone_implicit_section(self, key, source)
 
     def _replace_scalar(self, key: str, value: Scalar) -> None:
         """Replace a scalar while preserving its existing KV slot."""
@@ -1494,36 +1488,6 @@ def _is_inline_table(v: object) -> TypeGuard[Container]:
     return isinstance(v, Container) and v._inline  # noqa: SLF001
 
 
-def _snapshot_for_overlapping_install(
-    parent: Container, key: str, value: Container | AoT
-) -> Container | AoT:
-    """Snapshot ``value`` if an overlapping install cannot safely read it.
-
-    A source the write site lives in would grow while it is read.
-    During overwrite, a headerless grandchild also depends on implicit
-    intermediates that deletion resets. Other descendants retain
-    independent slot anchors and use the trivia-preserving
-    private-orphan adopt path.
-
-    The snapshot is the same view in a byte-exact copy of the document,
-    so it is read exactly as the source would have been.
-    """
-    root = parent._layout_root  # noqa: SLF001
-    if root is None or value._layout_root is not root:  # noqa: SLF001
-        return value
-    dest_path = (*parent._path, key)  # noqa: SLF001
-    value_path = value._path  # noqa: SLF001
-    headerless_value = not isinstance(value, AoT) and value._header is None  # noqa: SLF001
-    descendant_overlap = (
-        headerless_value
-        and len(value_path) - len(dest_path) >= 2
-        and value_path[: len(dest_path)] == dest_path
-    )
-    if not (_layout_ops.hosts_site(value, parent) or descendant_overlap):
-        return value
-    return _layout_ops.stable_snapshot(value)
-
-
 def _collect_private_roots(value: object, found: dict[int, Document]) -> None:
     """Record private documents reachable through input wrappers and factories.
 
@@ -1546,11 +1510,15 @@ def _collect_private_roots(value: object, found: dict[int, Document]) -> None:
 
 
 def _can_adopt(value: Container | AoT, destination: Document | None = None) -> bool:
-    """Whether ``value`` is an unowned structural root available for attachment."""
+    """Whether ``value`` is an unowned structural root available for attachment.
+
+    A private root sharing the destination's document contains the destination,
+    so cannot move there.
+    """
     source = value._layout_root  # noqa: SLF001
     if source is None:
         return value._host is None  # noqa: SLF001
-    if source._detached_root is not value:  # noqa: SLF001
+    if source._detached_root is not value or source is destination:  # noqa: SLF001
         return False
     protected = (
         None if destination is None else destination._protected_source_roots  # noqa: SLF001
