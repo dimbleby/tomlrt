@@ -8966,6 +8966,25 @@ def test_install_copies_array_ancestor_before_creating_parents() -> None:
     assert _reparses(out) == doc.to_dict()
 
 
+def test_install_through_factory_copies_parent_before_creating_children() -> None:
+    doc = tomlrt.loads(
+        td("""
+        [p]
+        a = 1
+        """)
+    )
+    parent = doc.table("p")
+    factory = Table.section({"p": parent})
+    factory.install("p.x.y", Table.section({"old": parent}))
+    assert tomlrt.dumps(doc) == td("""
+        [p]
+        a = 1
+
+        [p.x.y.old]
+        a = 1
+        """)
+
+
 def test_install_array_blocker_leaves_document_unchanged() -> None:
     src = "t = { a = [{ x = 1 }] }\n"
     doc = tomlrt.loads(src)
