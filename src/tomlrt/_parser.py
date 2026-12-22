@@ -144,15 +144,7 @@ class _Parser:
         """
         sc = self._sc
         key_at = sc.pos
-        key_parts, key_seps, pre_eq, key_path = sc.scan_key()
-        src = sc.src
-        pos = sc.pos
-        if pos >= sc.end or src[pos] != "=":
-            ch = src[pos] if pos < sc.end else ""
-            msg = f"expected '=' after key, got {ch!r}"
-            raise sc.error(msg)
-        sc.pos = pos + 1
-        post_eq = sc.scan_inline_ws_text()
+        key_parts, key_seps, pre_eq, key_path, post_eq = sc.scan_key_equals()
         host = self._host
         value, decoded = self._parse_value(host, key_path[-1], 0)
         eol = sc.scan_eol()
@@ -207,14 +199,8 @@ class _Parser:
         table = _inline_view(table_node, self._doc, host, name)
         while sc.pos >= end or src[sc.pos] != "}":
             key_at = sc.pos
-            key_parts, key_seps, pre_eq, key_path = sc.scan_key()
+            key_parts, key_seps, pre_eq, key_path, post_eq = sc.scan_key_equals()
             target = _inline_target(table, key_path, self._error, key_at)
-            ch = src[sc.pos] if sc.pos < end else ""
-            if ch != "=":
-                msg = f"expected '=' in inline table, got {ch!r}"
-                raise sc.error(msg)
-            sc.pos += 1
-            post_eq = sc.scan_inline_ws_text()
             value, decoded = self._parse_value(target, key_path[-1], depth)
             entry = InlineTableEntry(
                 value, key_parts, key_seps, key_path, pre_eq, post_eq

@@ -34,6 +34,10 @@ _RE_LITERAL_BODY: Final = re.compile(r"[^'\n\r\x00-\x08\x0b-\x1f\x7f]+")
 # scan of adjacent source rather than two.
 _RE_BARE_KEY: Final = re.compile(r"([A-Za-z0-9_\-]+)([ \t]*)")
 
+# An undotted bare key and its `=`: nearly every declaration, in one scan.
+# Possessive, so that a dotted key fails without backtracking.
+_RE_KEY_EQ: Final = re.compile(r"([A-Za-z0-9_\-]++)([ \t]*+)=([ \t]*)")
+
 # Per-flavour multi-line string body pattern and name for diagnostics.
 _ML_FLAVOURS: Final = {
     '"': (_RE_BASIC_BODY, "basic"),
@@ -483,6 +487,23 @@ class _Scanner:
             self.pos = pos + 1
             self.scan_inline_ws_text()
             seps.append(src[sep_start : self.pos])
+
+    def scan_key_equals(
+        self,
+    ) -> tuple[tuple[str, ...], tuple[str, ...], str, tuple[str, ...], str]:
+        """`scan_key`'s result, then the whitespace that follows ``=``."""
+        m = _RE_KEY_EQ.match(self.src, self.pos)
+        if m is not None:
+            self.pos = m.end()
+            path: tuple[str, ...] = (m[1],)
+            return path, (), m[2], path, m[3]
+        parts, seps, pre_eq, path = self.scan_key()
+        ch = self.src[self.pos : self.pos + 1]
+        if ch != "=":
+            msg = f"expected '=' after key, got {ch!r}"
+            raise self.error(msg)
+        self.pos += 1
+        return parts, seps, pre_eq, path, self.scan_inline_ws_text()
 
     # Bare value tokens (bool, special float, number, date/time); the parser
     # dispatches strings, arrays and inline tables itself.

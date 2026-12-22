@@ -612,6 +612,7 @@ def test_parse_error_is_value_error() -> None:
         ("t = 07:32:00x\n", r"invalid time"),
         # Inline-table key conflicts.
         ("t = { x = 1, x = 2 }\n", r"duplicate key 'x' in inline table"),
+        ("t = { x = 1, x }\n", r"expected '=' after key, got '}'"),
         (
             "t = { a.b = 1, a = 2 }\n",
             r"key 'a' in inline table conflicts with an existing dotted-key prefix",
