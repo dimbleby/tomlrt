@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Edits to a file with mixed line endings now use the ending of its first line.
 
+### Fixed
+
+- Replacing a section or array of tables in place no longer moves its key to
+  the end of the parent table's iteration order.
+
 ## [2.3.7] - 2026-12-14
 
 ### Fixed

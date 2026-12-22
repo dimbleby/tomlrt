@@ -254,6 +254,7 @@ def test_overwrite_non_last_key_with_section_keeps_following_kvs() -> None:
         x = 1
         """)
     assert _reparses(out) == doc.to_dict()
+    assert list(doc) == ["b", "a"]
 
 
 def test_overwrite_non_last_key_with_aot_keeps_following_kvs() -> None:
@@ -14007,3 +14008,37 @@ def test_clear_reordered_children_does_not_retain_departing_tail_header() -> Non
         v = 99
         """)
     assert _reparses(out_headed) == headed.to_dict()
+
+
+def test_aot_replaced_in_place_keeps_its_key_position() -> None:
+    doc = tomlrt.loads(
+        td("""
+        [[a]]
+        x = 1
+
+        [b]
+        y = 2
+        """)
+    )
+    doc["a"] = AoT([{"x": 9}])
+    assert list(doc) == ["a", "b"]
+    assert tomlrt.dumps(doc) == td("""
+        [[a]]
+        x = 9
+
+        [b]
+        y = 2
+        """)
+
+
+def test_replace_a_section_with_a_popped_empty_aot() -> None:
+    doc = tomlrt.loads(
+        td("""
+        [b]
+        y = 1
+        """)
+    )
+    doc["a"] = AoT()
+    doc["b"] = doc.pop("a")
+    assert doc.aot("b") == []
+    assert tomlrt.dumps(doc) == "b = []\n"

@@ -143,6 +143,9 @@ def reposition_install(parent: Container, key: str) -> Generator[Replacement]:
     must not move ahead of an unrelated KV that its header would capture.
     Declaration comments follow the replacement even when it cannot move.
 
+    The key keeps its dict position with a replacement that lands at the
+    anchor, and otherwise goes to the end.
+
     Precondition: ``key`` is currently bound under ``parent``.
     """
     path = (*parent._path, key)  # noqa: SLF001
@@ -164,7 +167,9 @@ def reposition_install(parent: Container, key: str) -> Generator[Replacement]:
     old_is_kv = isinstance(old_primary, KVSlot)
     doc = parent._attached_doc  # noqa: SLF001
     old_head = doc._head  # noqa: SLF001
-    delete_key(parent, key)
+    _unlink_keys(parent, (key,), materialise_empty=False)
+    # Hold the key's place, but not its old view, until the replacement lands.
+    dict.__setitem__(parent, key, None)
     replacement = Replacement(saved_anchor_prev, dotted=old_is_kv, in_body=in_body)
     yield replacement
     if run := _relocatable_run(parent, key, replacement):
@@ -180,6 +185,8 @@ def reposition_install(parent: Container, key: str) -> Generator[Replacement]:
         if successor_slot is not None and successor_slot._prev is run[-1]:  # noqa: SLF001
             assert successor_leading is not None
             successor_slot.leading = successor_leading
+    else:
+        dict.__setitem__(parent, key, dict.pop(parent, key))
     if any(previous_comments):
         declaration = _binding_declaration(parent, key)
         if declaration is not None:
@@ -852,7 +859,14 @@ def delete_key(c: Container, key: str, *, materialise_empty: bool = False) -> No
 
 
 def delete_keys(c: Container, keys: Sequence[str], *, materialise_empty: bool) -> None:
-    """Delete one child binding or all bindings without pruning empty ancestors.
+    """Delete one child binding or all bindings without pruning empty ancestors."""
+    _unlink_keys(c, keys, materialise_empty=materialise_empty)
+    for key in keys:
+        dict.__delitem__(c, key)
+
+
+def _unlink_keys(c: Container, keys: Sequence[str], *, materialise_empty: bool) -> None:
+    """Detach children's layout and views, leaving dict storage to the caller.
 
     Structural views retain their layout in private orphan documents.
     Public deletion materialises an emptied headerless section using the
@@ -879,10 +893,9 @@ def delete_keys(c: Container, keys: Sequence[str], *, materialise_empty: bool) -
             if not isinstance(value, _array.AoT):
                 _unlink_direct_kv(c, key, kv, doc)
                 reset_displaced_views(value)
-                dict.__delitem__(c, key)
                 return
 
-    plans: list[tuple[str, TomlInput, list[Slot]]] = []
+    plans: list[tuple[TomlInput, list[Slot]]] = []
     slots: list[Slot] = []
     outer_kvs: list[KVSlot] = []
     for key in keys:
@@ -896,7 +909,7 @@ def delete_keys(c: Container, keys: Sequence[str], *, materialise_empty: bool) -
             child_slots = owned_slots(value)
             if isinstance(value, _container.Container) and value._dotted_kvs:  # noqa: SLF001
                 outer_kvs.extend(value._dotted_kvs)  # noqa: SLF001
-        plans.append((key, value, child_slots))
+        plans.append((value, child_slots))
         slots.extend(child_slots)
     if len(plans) > 1:
         slots.sort(key=_slot_order)
@@ -905,7 +918,7 @@ def delete_keys(c: Container, keys: Sequence[str], *, materialise_empty: bool) -
     # Materialising an empty table replaces its dotted index.
     outer_host = _unfile_dotted_above(c, outer_kvs) if outer_kvs else None
     if will_materialise:
-        primary = plans[-1][2][0]
+        primary = plans[-1][1][0]
         if isinstance(primary, KVSlot):
             _materialise_empty_inline_table(c, primary, doc)
         else:
@@ -933,12 +946,11 @@ def delete_keys(c: Container, keys: Sequence[str], *, materialise_empty: bool) -
             _repair_body_tail_on_unlink(outer_host, slot)
         unlink_slot(slot, doc)
 
-    for key, value, child_slots in plans:
+    for value, child_slots in plans:
         if _container._is_section(value) or isinstance(value, _array.AoT):  # noqa: SLF001
             _transplant_to_orphan(value, child_slots, doc)
         else:
             reset_displaced_views(value)
-        dict.__delitem__(c, key)
 
 
 def _transplant_to_orphan(
@@ -1446,10 +1458,14 @@ def attach_aot(
     """Prepare borrowed inputs before replacement; publish with the first slot."""
     path = (*parent._path, key)  # noqa: SLF001
     doc = parent._attached_doc  # noqa: SLF001
-    capture = _SourceCapture((parent,), outer, doc, departing=dict.get(parent, key))
+    # An enclosing `reposition_install` has already unlinked the old value.
+    departing = dict.get(parent, key)
+    capture = _SourceCapture((parent,), outer, doc, departing=departing)
     entries = [_prepare_entry(path, body, capture) for body in list(aot)]
     placement = (
-        reposition_install(parent, key) if key in parent else contextlib.nullcontext()
+        contextlib.nullcontext()
+        if departing is None
+        else reposition_install(parent, key)
     )
     with placement as replacement:
         if aot._layout_root is not None:  # noqa: SLF001

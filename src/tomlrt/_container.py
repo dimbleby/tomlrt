@@ -1,8 +1,9 @@
 """Logical container layer.
 
-`Container(dict)` backs `Document` and `Table`. Dict storage follows
-doc-stream first-occurrence order; mutations update the slot stream
-through `_bindings`, `_header`, `_body_tail`, and `_dotted_kvs`.
+`Container(dict)` backs `Document` and `Table`. Dict storage is built in
+doc-stream first-occurrence order, from which later edits can depart.
+Mutations update the slot stream through `_bindings`, `_header`,
+`_body_tail`, and `_dotted_kvs`.
 """
 
 from __future__ import annotations
