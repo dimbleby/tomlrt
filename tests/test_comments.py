@@ -1333,9 +1333,8 @@ def test_array_comma_first_leading_comment_eol_predecessor_no_indent() -> None:
 
 
 def test_array_comma_first_leading_comment_first_item_on_open_line() -> None:
-    # The first value shares the opening-bracket line, so header_trivia is
-    # empty and the comma-first items sit at column zero; a leading comment
-    # lines up with them rather than picking up an arbitrary indent.
+    # The comma-first items sit at column zero, so a leading comment lines
+    # up with them rather than picking up an arbitrary indent.
     doc = tomlrt.loads(
         td(
             """
@@ -1360,9 +1359,8 @@ def test_array_comma_first_leading_comment_first_item_on_open_line() -> None:
 
 
 def test_array_leading_comment_on_first_item_sharing_open_line() -> None:
-    # Item 0 sits on the opening-bracket line, so its above-region
-    # (header_trivia) is empty. A leading comment must be framed onto its
-    # own line above the value, lined up at column zero with the items.
+    # A leading comment goes on its own line above the value, lined up at
+    # column zero with the other items.
     doc = tomlrt.loads(
         td(
             """
@@ -1474,10 +1472,6 @@ def test_array_set_leading_on_single_line_promotes_to_multiline() -> None:
 
 
 def test_array_set_empty_leading_does_not_promote_to_multiline() -> None:
-    # Assigning an empty sequence means "no leading comments" — a
-    # semantic delete-if-present. Earlier code unconditionally called
-    # _ensure_multiline before the empty-check, so this used to
-    # silently restamp a single-line array as multi-line.
     doc = tomlrt.loads("arr = [1, 2, 3]\n")
     arr = doc.array("arr")
     arr.leading_comments[0] = ()
@@ -1668,14 +1662,7 @@ def test_array_comments_out_of_range_raises() -> None:
 
 
 def test_array_eol_setitem_out_of_range_does_not_promote_to_multiline() -> None:
-    """A failed EOL assignment must not promote a single-line array.
-
-    Regression: the array EOL view's ``__setitem__`` called
-    ``_ensure_multiline`` before validating the index, so an
-    out-of-range key raised ``KeyError`` *but* still left the array
-    reformatted into multi-line form — a silent round-trip break behind
-    a failed operation.
-    """
+    """A failed EOL assignment must not make a single-line array multi-line."""
     doc = tomlrt.loads("xs = [1, 2]\n")
     arr = doc.array("xs")
     with pytest.raises(KeyError):
@@ -2226,11 +2213,7 @@ def test_array_leading_comments_delitem_missing_raises_keyerror() -> None:
 
 
 def test_array_leading_comments_set_empty_on_no_comments_is_noop() -> None:
-    """Setting ``()`` when no leading comments exist must not raise.
-
-    The setter still runs ``_ensure_multiline`` (so an inline array is
-    promoted), but the no-op delete path is the branch we care about.
-    """
+    """Setting ``()`` when there are no leading comments must not raise."""
     doc = tomlrt.loads(
         td("""
             xs = [
@@ -2259,12 +2242,7 @@ def test_array_eol_comment_getitem_raises_keyerror_when_absent() -> None:
 
 
 def test_array_leading_comments_set_on_inline_array_synthesises_indent() -> None:
-    """Setting leading comments on a single-line inline array promotes it.
-
-    The array has no pre-existing pad (header_trivia is empty) so the
-    setter must synthesise ``[NL, WS(indent)]`` rather than copy from
-    a non-existent template.
-    """
+    """Setting leading comments on a single-line inline array promotes it."""
     doc = tomlrt.loads("xs = [1, 2]\n")
     arr = doc.array("xs")
     arr.leading_comments[1] = ("about two",)
