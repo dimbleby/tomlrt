@@ -993,6 +993,7 @@ class Container(_View, dict[str, Any]):
         assert new_header is not None
         _layout_ops.restore_promoted_leading(new_header, saved_leading)
         new_header.eol = saved_eol
+        _layout_ops._terminate_unless_tail(new_header, self._attached_doc)  # noqa: SLF001
         return result
 
     def promote_array(self, key: str) -> AoT:

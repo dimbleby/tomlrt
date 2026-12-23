@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   copies that table as it was before the assignment.
 - Storing a detached table or array inside itself now stores a copy and leaves
   the original in place. Adding it to a document could fail or lose the edit.
+- Converting an inline table to a section, with `promote_inline()` or
+  `install()`, no longer writes invalid TOML when the table is on the last line
+  of a file with no final newline.
 
 ## [2.3.7] - 2026-12-14
 
