@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Edits to a file with mixed line endings now use the ending of its first line.
+- New sections and dotted keys follow the last sibling in key order and any
+  adjacent siblings. They no longer skip over unrelated sections or keys to
+  reach a later sibling in the file.
 - Emptying an array or inline table no longer joins its brackets when the last
   item had a comment.
 - `format()` removes spaces after the last line of a document, and no longer adds
