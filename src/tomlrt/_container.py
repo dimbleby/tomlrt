@@ -1482,9 +1482,14 @@ def _holds(value: TomlInput, site: Container | AoT | Array) -> bool:
         return False
     if isinstance(value, _View) and value._layout_root is not None:  # noqa: SLF001
         return _layout_ops.contains(value, site)
-    for child in value if isinstance(value, list) else value.values():
-        if _holds(child, site):
-            return True
+    if isinstance(value, list):
+        for child in value:
+            if _holds(child, site):
+                return True
+    else:
+        for _, child in _mapping_items(value):
+            if _holds(child, site):
+                return True
     return False
 
 

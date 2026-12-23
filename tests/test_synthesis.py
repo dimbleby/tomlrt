@@ -587,6 +587,17 @@ def test_mapping_that_repeats_a_key_takes_the_last_value() -> None:
     assert tomlrt.loads(out).to_dict() == {"a": 2, "b": 3}
 
 
+def test_detached_assignment_checks_only_the_mapping_items_it_stores() -> None:
+    class Projected(dict[str, Any]):
+        @override
+        def items(self) -> Any:
+            return iter([("x", object()), ("x", table)])
+
+    table = Table.inline({"n": 1})
+    table["nested"] = Projected(x=0)
+    assert tomlrt.dumps({"t": table}) == "t = { n = 1, nested = { x = { n = 1 } } }\n"
+
+
 def test_cloned_section_keeps_the_comments_above_its_header() -> None:
     src = tomlrt.loads(
         td("""
