@@ -579,9 +579,9 @@ class Container(_View, dict[str, Any]):
         """
         if key in self and self[key] is value:
             return
+        if capture is None:
+            value = _independent_of(value, self)
         if self._needs_layout:
-            if _holds(value, self):
-                value = _copy_input(value)
             dict.__setitem__(self, key, value)
             return
         if self._inline:
@@ -892,6 +892,7 @@ class Container(_View, dict[str, Any]):
             inline_only=cur._inline and not promote,  # noqa: SLF001
             key=parts[-1],
         )
+        value = _independent_of(value, cur)
         capture = None
         if promote:
             prefix = parts[:i]
@@ -899,8 +900,6 @@ class Container(_View, dict[str, Any]):
             capture = _layout_ops._SourceCapture((cur,))  # noqa: SLF001
             value = capture.capture(value)
             cur = _promote_tables(self, prefix)
-        elif cur._needs_layout and _holds(value, cur):  # noqa: SLF001
-            value = _copy_input(value)
         if i == len(parts) - 1:
             host = cur
         elif cur._inline:  # noqa: SLF001
@@ -1467,16 +1466,27 @@ def _copy_input(value: TomlInput, memo: dict[int, object] | None = None) -> Toml
     return [_copy_input(child, memo) for child in value]
 
 
-def _holds(value: TomlInput, factory: Container | AoT) -> bool:
-    """Whether storing validated ``value`` in ``factory`` would form a cycle."""
-    if value is factory:
+def _independent_of(value: TomlInput, site: Container | AoT | Array) -> TomlInput:
+    """``value``, or a copy if it holds ``site`` and ``site`` is detached.
+
+    A table has one place, so storing the original would take the table being
+    written to out of ``value``.
+    """
+    doc = site._layout_root  # noqa: SLF001
+    detached = doc is None or doc._detached_root is not None  # noqa: SLF001
+    return _copy_input(value) if detached and _holds(value, site) else value
+
+
+def _holds(value: TomlInput, site: Container | AoT | Array) -> bool:
+    """Whether validated ``value`` contains ``site``."""
+    if value is site:
         return True
-    if isinstance(value, SCALAR_TYPES) or (
-        isinstance(value, _View) and value._layout_root is not None  # noqa: SLF001
-    ):
+    if isinstance(value, SCALAR_TYPES):
         return False
+    if isinstance(value, _View) and value._layout_root is not None:  # noqa: SLF001
+        return _layout_ops.contains(value, site)
     for child in value if isinstance(value, list) else value.values():
-        if _holds(child, factory):
+        if _holds(child, site):
             return True
     return False
 
@@ -1702,24 +1712,6 @@ def _validate_mapping_items(
         _validate_input(value, inline_only=inline_only, key=key)
 
 
-def _adoptable_inline_views(
-    view: Array | Container, site: Array | Container | None
-) -> Iterable[_View] | None:
-    """Views to rebind, or None if this materialized occurrence must be copied."""
-    if view._layout_root is not None or view._host is not None or view is site:  # noqa: SLF001
-        return None
-    views = _layout_ops._walk_views((view,))  # noqa: SLF001
-    if site is None or site._host is None:  # noqa: SLF001
-        return views
-    # Check stored children, not backlinks left by an unpublished conversion.
-    subtree = []
-    for node in views:
-        if node is site:
-            return None
-        subtree.append(node)
-    return subtree
-
-
 def _host_kv_slot(view: Array | Container) -> KVSlot | None:
     """The KV slot whose value subtree contains ``view``, or ``None``.
 
@@ -1744,7 +1736,6 @@ def _synth_value(
     layout_root: Document | None,
     host: Container | Array | None,
     name: str | None = None,
-    site: Container | Array | None = None,
 ) -> tuple[Value, DecodedValue]:
     """Synthesise validated input at a binding in the captured destination document.
 
@@ -1753,25 +1744,22 @@ def _synth_value(
     """
     if is_scalar(v):
         return coerce_scalar(v), v
-    if layout_root is None and site is None:
-        # New list/mapping wrappers are not the receiver of the original edit.
-        site = host
     parent = host if isinstance(host, Container) else None
     cst: Value
     view: Array | Container
     if is_inline_value(v) and not (
         isinstance(v, Container) and v._kind is _Kind.INLINE_FACTORY  # noqa: SLF001
     ):
-        views = _adoptable_inline_views(v, site)
-        value = v._value if views is not None else _detached_inline_value(v)  # noqa: SLF001
+        adoptable = v._layout_root is None and v._host is None  # noqa: SLF001
+        value = v._value if adoptable else _detached_inline_value(v)  # noqa: SLF001
         assert value is not None
         _retarget_to_doc(value, layout_root)
-        if views is None:
+        if not adoptable:
             from tomlrt._build import _decode_value  # noqa: PLC0415
 
             return value, _decode_value(value, layout_root, host, name)
         v._name = name or ""  # noqa: SLF001
-        _layout_ops.retarget_views(views, layout_root)
+        _layout_ops.retarget_views(v, layout_root)
         cst, view = value, v
     elif isinstance(v, (dict, Mapping)):
         cst, view = _populate_inline_table(
@@ -1780,13 +1768,12 @@ def _synth_value(
             layout_root=layout_root,
             parent=parent,
             name=name,
-            site=site,
         )
     else:
         assert isinstance(v, list), "validated inline value expected"
         val = ArrayValue()
         arr = Array._view(val, layout_root, name)  # noqa: SLF001
-        _fill_inline_array(arr, v, layout_root, site)
+        _fill_inline_array(arr, v, layout_root)
         cst, view = val, arr
     # An array occurrence is claimed only once its contents have been built.
     view._host = host  # noqa: SLF001
@@ -1812,7 +1799,6 @@ def _populate_inline_table(
     layout_root: Document | None,
     parent: Container | None,
     name: str | None,
-    site: Container | Array | None,
 ) -> tuple[InlineTableValue, Container]:
     """Wire ``table`` as an inline view and populate its entries.
 
@@ -1831,7 +1817,7 @@ def _populate_inline_table(
 
     last = len(items) - 1
     for i, (k, sub) in enumerate(items):
-        sub_cst, sub_dec = _synth_value(sub, layout_root, table, k, site)
+        sub_cst, sub_dec = _synth_value(sub, layout_root, table, k)
         key_path = (k,)
         entry = InlineTableEntry(
             sub_cst,
@@ -1854,7 +1840,6 @@ def _fill_inline_array(
     arr: Array,
     items: Sequence[TomlInput],
     layout_root: Document | None,
-    site: Container | Array | None = None,
 ) -> None:
     """Append ``items`` to ``arr`` and to the `ArrayValue` behind it.
 
@@ -1864,7 +1849,7 @@ def _fill_inline_array(
     val = arr._value  # noqa: SLF001
     last = len(items) - 1
     for i, sub in enumerate(items):
-        sub_cst, sub_dec = _synth_value(sub, layout_root, arr, None, site)
+        sub_cst, sub_dec = _synth_value(sub, layout_root, arr)
         item = ArrayItem(sub_cst, ", " if i != last else "")
         val.items.append(item)
         list.append(arr, sub_dec)

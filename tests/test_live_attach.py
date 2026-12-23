@@ -203,19 +203,67 @@ def test_detached_aot_appends_a_copy_of_itself() -> None:
         """)
 
 
-def test_factory_retains_identity_when_it_wraps_a_detached_ancestor() -> None:
+def test_storing_a_table_below_itself_leaves_the_original_in_place() -> None:
+    outer = Table.section({"inner": Table.section({"a": 1})})
+    inner = outer.table("inner")
+    inner.comments["a"] = "keep"
+    inner["outer"] = outer
+    assert outer.table("inner") is inner
+    doc = Document()
+    doc["t"] = outer
+    assert tomlrt.dumps(doc) == td("""
+        [t.inner]
+        a = 1 # keep
+
+        [t.inner.outer.inner]
+        a = 1 # keep
+        """)
+
+
+def test_storing_a_table_below_part_of_a_popped_one_keeps_the_edit() -> None:
+    source = tomlrt.loads(
+        td("""
+        [p.s.t]
+        a = 1
+        """)
+    )
+    popped = source.pop("p")
+    outer = Table.section({"s": popped["s"]})
+    outer["s"]["t"]["outer"] = outer
+    doc = Document()
+    doc["new"] = outer
+    assert tomlrt.dumps(doc) == td("""
+        [new]
+
+        [new.s.t]
+        a = 1
+
+        [new.s.t.outer]
+
+        [new.s.t.outer.s.t]
+        a = 1
+        """)
+
+
+def test_appending_a_table_to_its_own_array_leaves_the_original_in_place() -> None:
+    table = Table.inline({"values": Array([1])})
+    table.array("values").append(table)
+    doc = Document()
+    doc["t"] = table
+    assert tomlrt.dumps(doc) == "t = { values = [1, { values = [1] }] }\n"
+
+
+def test_wrapper_stored_below_itself_leaves_the_original_in_place() -> None:
     outer = Array([{"x": 1}])
     child = outer.table(0)
     wrapper = Table.inline({"via": [outer]})
     child["copy"] = wrapper
-    assert child.table("copy") is wrapper
-    assert wrapper.array("via").array(0) is not outer
     child["x"] = 2
     doc = Document()
-    doc["out"] = outer
-    out = tomlrt.dumps(doc)
-    assert out == "out = [{ x = 2, copy = { via = [[{ x = 1 }]] } }]\n"
-    assert _reparses(out) == doc.to_dict()
+    doc["wrapper"] = wrapper
+    assert tomlrt.dumps(doc) == (
+        "wrapper = { via = [[{ x = 2, copy = { via = [[{ x = 1 }]] } }]] }\n"
+    )
 
 
 def test_removed_inline_table_keeps_its_layout_when_copied_into_child() -> None:

@@ -25,8 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from above the closing bracket to the opening one.
 - Assigning a `Table.section()` that holds the table it is assigned into now
   copies that table as it was before the assignment.
-- Storing a detached table or array of tables inside itself now stores a copy,
-  instead of failing when it is added to a document.
+- Storing a detached table or array inside itself now stores a copy and leaves
+  the original in place. Adding it to a document could fail or lose the edit.
 
 ## [2.3.7] - 2026-12-14
 
