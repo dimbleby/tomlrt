@@ -389,6 +389,8 @@ wrong.
   only document ownership needs refreshing below the root. `_path` reuses
   the nearest header's key path and derives any suffix from local names.
   Inline tables inside arrays start relative paths, not document-rooted ones.
+  A value that already contains the detached view being written to is copied
+  first (`_independent_of`), so that view is never taken out of the value.
   Factory materialization keeps pending inputs outside the rooted
   view's storage.
   Source protection can therefore capture a materialized subtree's root once;

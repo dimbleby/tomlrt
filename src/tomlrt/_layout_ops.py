@@ -854,13 +854,13 @@ def _transplant_to_orphan(
             blocks = (s for s in slots if not _spells_own_key(s, len(path)))
             slots = [*outer, *blocks]
     _link_run_between(None, slots, None, orphan)
-    retarget_views(_walk_views((val,)), orphan)
+    retarget_views(val, orphan)
     _root_orphan_subtree(orphan, val, path, outer)
 
 
-def retarget_views(views: Iterable[_View], doc: Document | None) -> None:
-    """Change document ownership without disturbing internal bindings."""
-    for view in views:
+def retarget_views(root: _View, doc: Document | None) -> None:
+    """Change a subtree's document without disturbing internal bindings."""
+    for view in _walk_views((root,)):
         assert isinstance(view, (_container.Container, _array.AoT, _array.Array))
         view._layout_root = doc  # noqa: SLF001
 
@@ -1184,7 +1184,7 @@ def _child_header_anchor(parent: Container) -> Slot | None:
     return tail
 
 
-def contains(view: Container | AoT, other: Container) -> bool:
+def contains(view: _View, other: Container | AoT | Array) -> bool:
     """Whether ``other`` is ``view`` or lies within it.
 
     Paths cannot tell: every entry of an array of tables shares one.
@@ -1768,7 +1768,7 @@ def _move_private_subtree(
     else:
         value._host = dest_host  # noqa: SLF001
     value._name = new_prefix[-1]  # noqa: SLF001
-    retarget_views(_walk_views((value,)), doc)
+    retarget_views(value, doc)
     return slots
 
 

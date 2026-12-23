@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import operator
 import sys
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, SupportsIndex, TypeVar, overload
 
 if sys.version_info >= (3, 12):
@@ -47,7 +48,6 @@ if TYPE_CHECKING:
         Callable,
         Iterable,
         Iterator,
-        Mapping,
         MutableMapping,
         Sequence,
     )
@@ -276,6 +276,7 @@ class Array(_View, list[Any]):
 
     def _synth_item(self, value: TomlInput) -> tuple[Value, DecodedValue]:
         """Synthesise one validated value for this inline array."""
+        value = _container._independent_of(value, self)  # noqa: SLF001
         return _container._synth_value(value, self._layout_root, self)  # noqa: SLF001
 
     def _prepare_item(self, value: TomlInput) -> tuple[Value, DecodedValue]:
@@ -667,10 +668,9 @@ class AoT(_View, list["Table"]):
             _require_mapping(entry, label="AoT entry")
         for i, entry in enumerate(entries):
             _container._validate_mapping_items(entry, inline_only=False)  # noqa: SLF001
-            if self._layout_root is None and _container._holds(entry, self):  # noqa: SLF001
-                copied = _container._copy_input(entry)  # noqa: SLF001
-                assert isinstance(copied, dict)
-                entries[i] = copied
+            independent = _container._independent_of(entry, self)  # noqa: SLF001
+            assert isinstance(independent, Mapping)
+            entries[i] = independent
         return entries
 
     def _append_validated(self, entry: Mapping[str, TomlInput]) -> Table:
