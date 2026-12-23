@@ -4166,6 +4166,33 @@ def test_promote_array_moves_trailing_comment_with_no_preceding_whitespace() -> 
     assert tomlrt.dumps(doc) == "[[servers]]\na = 1# tail\n"
 
 
+def test_promote_inline_on_a_last_line_without_a_newline() -> None:
+    doc = tomlrt.loads("t = {x = 1} # keep")
+    doc.promote_inline("t")
+    assert tomlrt.dumps(doc) == td("""
+        [t] # keep
+        x = 1
+        """)
+
+
+def test_promote_empty_inline_moves_up_from_a_last_line_without_a_newline() -> None:
+    doc = tomlrt.loads(
+        td("""
+        [a.b]
+        [c]
+        [a]
+        t = {}
+        """).removesuffix("\n")
+    )
+    doc.table("a").promote_inline("t")
+    assert tomlrt.dumps(doc) == td("""
+        [a.b]
+        [a.t]
+        [c]
+        [a]
+        """)
+
+
 def test_promote_inline_preserves_separator_after_leading_comment() -> None:
     doc = tomlrt.loads(
         td("""
