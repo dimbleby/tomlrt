@@ -283,8 +283,8 @@ def test_install_new_sections(benchmark: BenchmarkFixture) -> None:
 def test_add_remove_implicit_child(
     benchmark: BenchmarkFixture, unrelated_kvs: int
 ) -> None:
-    # Neither the parent's intervening scalar siblings nor the document tail
-    # should be scanned to add and remove its last section.
+    # Finding the last section may scan the parent's scalar children, but
+    # should not scan the unrelated document tail.
     siblings = unrelated_kvs // 10
     src = (
         "scope.first.x = 0\n"
