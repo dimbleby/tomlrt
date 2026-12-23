@@ -279,12 +279,12 @@ def _last_dotted_kv(view: Container) -> KVSlot | None:
     while pending:
         node, children = pending[-1]
         for key, child in children:
-            kv = node._bindings.get(key)  # noqa: SLF001
-            if kv is not None:
+            if isinstance(child, _container.Table) and not child._inline:  # noqa: SLF001
+                if child._header is None:  # noqa: SLF001
+                    pending.append((child, reversed(dict.items(child))))
+                    break
+            elif (kv := node._bindings.get(key)) is not None:  # noqa: SLF001
                 return kv
-            if _container._is_section(child) and child._header is None:  # noqa: SLF001
-                pending.append((child, reversed(dict.items(child))))
-                break
         else:
             pending.pop()
     return None
@@ -293,13 +293,13 @@ def _last_dotted_kv(view: Container) -> KVSlot | None:
 def _last_headed(view: Container) -> Container | None:
     """The last headed descendant of ``view`` in key order, or ``view`` itself."""
     pending: list[tuple[Container | AoT, Iterator[Container | AoT]]] = [
-        (view, _child_views_reversed(view))
+        (view, _header_candidates(view))
     ]
     while pending:
         node, children = pending[-1]
         child = next(children, None)
         if child is not None:
-            pending.append((child, _child_views_reversed(child)))
+            pending.append((child, _header_candidates(child)))
         elif isinstance(node, _array.AoT) or node._header is None:  # noqa: SLF001
             pending.pop()
         else:
@@ -307,12 +307,21 @@ def _last_headed(view: Container) -> Container | None:
     return None
 
 
-def _child_views_reversed(view: Container | AoT) -> Iterator[Container | AoT]:
-    """Yield structural children from the last, in key or entry order."""
+def _header_candidates(view: Container | AoT) -> Iterator[Container | AoT]:
+    """Visit children that can own headers, in reverse key or entry order."""
     if isinstance(view, _array.AoT):
         yield from list.__reversed__(view)
-    elif len(view._bindings) != len(view):  # noqa: SLF001
-        yield from filter(is_structural, reversed(dict.values(view)))
+        return
+    bindings = view._bindings  # noqa: SLF001
+    if len(bindings) == len(view):
+        return
+    for key in itertools.filterfalse(bindings.__contains__, reversed(dict.keys(view))):
+        child = dict.__getitem__(view, key)
+        if isinstance(child, _container.Container):
+            if child._header is not None or len(child._bindings) != len(child):  # noqa: SLF001
+                yield child
+        elif isinstance(child, _array.AoT):
+            yield child
 
 
 def binding_has_header(parent: Container, key: str) -> bool:
@@ -1166,7 +1175,9 @@ def _child_header_anchor(parent: Container) -> Slot | None:
     last = _last_headed(parent)
     if last is None:
         host = _nearest_header_host(parent)
-        if has_dotted_kvs(parent):
+        # With no headers to skip, the last leaf proves the body exists
+        # without collecting all the headerless siblings again.
+        if _last_dotted_kv(parent) is not None:
             return host._body_tail  # noqa: SLF001
         return _child_header_anchor(host)
     tail = _block_tail(last)
@@ -1985,7 +1996,9 @@ def _aot_append_anchor(aot: AoT) -> Slot | None:
     """Return the anchor for a newly-appended ``[[path]]`` entry."""
     if list.__len__(aot):
         # A straggler left behind would join the new entry, so be exact.
-        return owned_slots(aot[-1])[-1]
+        last = max(_iter_subtree_headers(aot[-1]), key=_slot_order)
+        assert last.container is not None
+        return _block_tail(last.container)
     parent = aot._host  # noqa: SLF001
     assert parent is not None, "attached AoT must have a parent"
     return _child_header_anchor(parent)
