@@ -86,7 +86,7 @@ from tomlrt._values import (
     make_keyparts,
     retarget_value_newlines,
 )
-from tomlrt._view import _View, is_inline_value
+from tomlrt._view import _View, is_inline_value, is_structural
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -579,7 +579,7 @@ class Container(_View, dict[str, Any]):
         """
         if key in self and self[key] is value:
             return
-        if capture is None:
+        if capture is None and not isinstance(value, SCALAR_TYPES):
             value = _independent_of(value, self)
         if self._needs_layout:
             dict.__setitem__(self, key, value)
@@ -587,10 +587,14 @@ class Container(_View, dict[str, Any]):
         if self._inline:
             self._inline_setitem(key, value)
             return
-        if capture is None and not _is_inline_input(value):
-            departing = dict.get(self, key)
-            capture = _layout_ops._SourceCapture((self,), departing=departing)  # noqa: SLF001
-            value = capture.capture(value)
+        if is_structural(value):
+            if isinstance(value, AoT) and value._layout_root is None:  # noqa: SLF001
+                _layout_ops.attach_aot(self, key, value, capture)
+                return
+            if capture is None:
+                departing = dict.get(self, key)
+                capture = _layout_ops._SourceCapture((self,), departing=departing)  # noqa: SLF001
+                value = capture.capture(value)
         if key in self:
             self._overwrite_existing(key, value, capture)
             return
@@ -609,11 +613,8 @@ class Container(_View, dict[str, Any]):
         if is_scalar(current) and is_scalar(value):
             self._replace_scalar(key, value)
             return
-        if _is_inline_input(value):
+        if not is_structural(value):
             self._replace_with_inline(key, value)
-            return
-        if isinstance(value, AoT) and value._layout_root is None:  # noqa: SLF001
-            _layout_ops.attach_aot(self, key, value, capture)
             return
         # Structural overwrite keeps the doc-stream anchor but detaches
         # old user references from the live doc: every value
@@ -635,28 +636,26 @@ class Container(_View, dict[str, Any]):
             promotion = _layout_ops.append_direct_kv(self, key, coerce_scalar(value))
             dict.__setitem__(self, key, value)
             return promotion
-        if _is_inline_input(value):
+        if not is_structural(value):
             return _layout_ops.append_synth_kv(self, key, value)
         if isinstance(value, AoT):
-            return self._attach_aot(key, value, capture)
+            return self._attach_aot(key, value)
         # `_validate_input` leaves only a section table for this branch.
         assert isinstance(value, Container)
         self._attach_section(key, value, capture)
         return None
 
-    def _attach_aot(
-        self, key: str, value: AoT, capture: _SourceCapture | None = None
-    ) -> _layout_ops.PromotedHeader | None:
-        """Install ``value`` (an AoT) under ``key``.
+    def _attach_aot(self, key: str, value: AoT) -> _layout_ops.PromotedHeader | None:
+        """Install ``value`` (an AoT with layout) under ``key``.
 
         Detached roots move with their live views; owned sources are copied.
         """
         if not _can_adopt(value, self._attached_doc):
             return _layout_ops.clone_headered_layout(self, key, value)
-        if value._layout_root is not None and value:  # noqa: SLF001
+        if value:
             _layout_ops.adopt_private_block(self, key, value)
             return None
-        return _layout_ops.attach_aot(self, key, value, capture)
+        return _layout_ops.attach_aot(self, key, value, None)
 
     def _attach_section(
         self, key: str, source: Container, capture: _SourceCapture | None = None
@@ -693,7 +692,7 @@ class Container(_View, dict[str, Any]):
         """
         cst, decoded = self._synth_local_value(key, value)
         old = dict.__getitem__(self, key)
-        if not _is_inline_input(old):
+        if is_structural(old):
             with _layout_ops.reposition_install(self, key) as replacement:
                 replacement.promotion = _layout_ops.append_direct_kv(
                     self,
@@ -885,7 +884,7 @@ class Container(_View, dict[str, Any]):
             cur._inline  # noqa: SLF001
             and not self._inline
             and self._layout_root is not None
-            and (_is_section(value) or isinstance(value, AoT))
+            and is_structural(value)
         )
         _validate_input(
             value,
@@ -909,9 +908,7 @@ class Container(_View, dict[str, Any]):
             dict.__setitem__(host, parts[-1], value)
             cur._setitem_validated(parts[i], first)  # noqa: SLF001
             return host[parts[-1]]
-        elif cur._layout_root is not None and (  # noqa: SLF001
-            _is_section(value) or isinstance(value, AoT)
-        ):
+        elif cur._layout_root is not None and is_structural(value):  # noqa: SLF001
             # Only the installed value needs an explicit header.
             host = _layout_ops.ensure_implicit_chain(cur, tuple(parts[i:-1]))
         else:
@@ -1636,11 +1633,6 @@ the value is assigned.
 # ---------------------------------------------------------------------------
 # Plain-Python value synthesis.
 # ---------------------------------------------------------------------------
-
-
-def _is_inline_input(v: TomlInput) -> bool:
-    """Classify already-validated input; only section and AoT views are structural."""
-    return not isinstance(v, _View) or v._inline  # noqa: SLF001
 
 
 def _validate_input(
