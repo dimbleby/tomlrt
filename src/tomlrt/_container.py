@@ -70,7 +70,6 @@ from tomlrt._scalar import (
     is_scalar,
     validate_scalar,
 )
-from tomlrt._trivia import split_line
 from tomlrt._typecheck import (
     _mapping_items,
     _require_mapping,
@@ -993,6 +992,8 @@ class Container(_View, dict[str, Any]):
         assert new_header is not None
         _layout_ops.restore_promoted_leading(new_header, saved_leading)
         new_header.eol = saved_eol
+        if "#" in saved_eol:
+            new_header.synthetic = False
         _layout_ops._terminate_unless_tail(new_header, self._attached_doc)  # noqa: SLF001
         return result
 
@@ -1049,9 +1050,9 @@ class Container(_View, dict[str, Any]):
         _layout_ops.restore_promoted_leading(first_header, saved_leading)
         last_slot = result[-1]._body_tail  # noqa: SLF001
         assert last_slot is not None
-        if "#" in saved_eol and "#" not in last_slot.eol:
-            pre, comment, _term = split_line(saved_eol)
-            last_slot.eol = f"{pre}{comment}{split_line(last_slot.eol)[2]}"
+        if "#" in saved_eol:
+            eol = saved_eol.rstrip("\r\n")
+            _layout_ops._merge_comments(last_slot, ("", eol), ("", ""))  # noqa: SLF001
         return result
 
 

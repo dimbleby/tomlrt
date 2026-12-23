@@ -1325,6 +1325,8 @@ def restore_promoted_leading(header: StructuralHeaderSlot, saved: str) -> None:
     if header._prev is not None and not leading_has_blank_line(saved):  # noqa: SLF001
         saved = header.leading + saved
     header.leading = saved
+    if "#" in saved:
+        header.synthetic = False
 
 
 def _build_section_leading(doc: Document) -> str:

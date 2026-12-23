@@ -405,6 +405,59 @@ def test_inline_table_promotion_preserves_eol_comment_on_header() -> None:
     assert tomlrt.dumps(doc) == '[pkg]  # describes pkg\nname = "tomlrt"\n'
 
 
+def test_adding_a_section_to_an_empty_inline_table_keeps_its_comment() -> None:
+    doc = tomlrt.loads("t = {} # keep\n")
+    doc.install("t.child", tomlrt.Table.section({"x": 1}))
+    assert tomlrt.dumps(doc) == td("""
+        [t] # keep
+
+        [t.child]
+        x = 1
+        """)
+
+
+def test_comment_above_an_empty_inline_table_outlives_its_first_section() -> None:
+    doc = tomlrt.loads(
+        td("""
+        x = 1
+        # keep
+        t = {}
+        """)
+    )
+    doc.install("t.first", tomlrt.Table.section({"y": 1}))
+    doc.install("t.second", tomlrt.Table.section({"y": 2}))
+    del doc.table("t")["first"]
+    assert tomlrt.dumps(doc) == td("""
+        x = 1
+
+        # keep
+        [t]
+
+        [t.second]
+        y = 2
+        """)
+
+
+def test_promoted_array_entry_keeps_its_comments_as_a_section() -> None:
+    doc = tomlrt.loads(
+        td("""
+        x = 1
+        # above
+        rows = [{}] # beside
+        """)
+    )
+    doc["t"] = doc.promote_array("rows").pop()
+    doc.install("t.child", tomlrt.Table.section({"y": 1}))
+    del doc.table("t")["child"]
+    assert tomlrt.dumps(doc) == td("""
+        x = 1
+        rows = []
+
+        # above
+        [t] # beside
+        """)
+
+
 def test_inline_promotion_then_set_comment_on_member() -> None:
     src = 'pkg = { name = "tomlrt", version = "0.1" }\n'
     doc = tomlrt.loads(src)

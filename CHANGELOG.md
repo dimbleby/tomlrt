@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Converting an inline table to a section, with `promote_inline()` or
   `install()`, no longer writes invalid TOML when the table is on the last line
   of a file with no final newline.
+- Adding a section to an empty inline table no longer drops the comment at the
+  end of its line, or moves one from above it to the new section. The same goes
+  for a table taken from a converted array.
 
 ## [2.3.7] - 2026-12-14
 
