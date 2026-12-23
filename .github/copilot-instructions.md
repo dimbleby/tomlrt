@@ -110,8 +110,8 @@ them. Read roughly in this order:
   reads and writes through, or `None` when detached) and `_inline`
   (whether the view is an inline value), plus two hooks:
   `_view_children` for descent and `_reset_displaced` for detaching a
-  view whose backing CST has gone, and the `is_inline_value` predicate
-  over `_inline`. It also owns the copy protocol: `__deepcopy__`
+  view whose backing CST has gone, and the `is_inline_value` and
+  `is_structural` predicates over `_inline`. It also owns the copy protocol: `__deepcopy__`
   delegates to `__copy__` — copying a view is always deep — and the
   `__copy__` stub makes a subclass that forgets to implement it raise
   rather than silently fall back to `dict` / `list` copying, which

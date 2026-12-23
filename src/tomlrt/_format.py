@@ -243,8 +243,10 @@ def _canon_leading(
     head_count = leading.count("\n", 0, cut)
     middle = strip_trailing_ws(leading[cut:])
 
-    middle_t = retarget_newlines(middle, nl)
-    middle_t = _canon_trivia_text(middle_t, comments=options.normalize_comments)
+    if middle:
+        middle = _canon_trivia_text(
+            retarget_newlines(middle, nl), comments=options.normalize_comments
+        )
 
     if target_blanks is None:
         n_blanks = head_count
@@ -254,7 +256,7 @@ def _canon_leading(
         n_blanks = max(target_blanks, min(head_count, 1))
     else:
         n_blanks = target_blanks
-    slot.leading = nl * n_blanks + middle_t
+    slot.leading = nl * n_blanks + middle
 
 
 # ---------------------------------------------------------------------------

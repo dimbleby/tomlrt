@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from typing import Self
 
-    from tomlrt._array import Array
+    from tomlrt._array import AoT, Array
     from tomlrt._container import Container, Document
 
 
@@ -87,3 +87,8 @@ class _View:
 def is_inline_value(v: object) -> TypeGuard[Container | Array]:
     """True iff ``v`` is an inline value view — an `Array` or inline `Table`."""
     return isinstance(v, _View) and v._inline  # noqa: SLF001
+
+
+def is_structural(v: object) -> TypeGuard[Container | AoT]:
+    """True iff ``v`` is a section-style view — a section `Table` or an `AoT`."""
+    return isinstance(v, _View) and not v._inline  # noqa: SLF001

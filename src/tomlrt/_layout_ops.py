@@ -54,7 +54,7 @@ from tomlrt._values import (
     make_keyparts,
     respell_key_prefix,
 )
-from tomlrt._view import _View, is_inline_value
+from tomlrt._view import _View, is_inline_value, is_structural
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
@@ -243,11 +243,7 @@ def _iter_subtree_headers(
             yield header
         if len(node._bindings) == len(node):  # noqa: SLF001
             continue
-        pending.extend(
-            child
-            for child in dict.values(node)
-            if _container._is_section(child) or isinstance(child, _array.AoT)  # noqa: SLF001
-        )
+        pending.extend(filter(is_structural, dict.values(node)))
 
 
 def has_owned_headers(view: Container | AoT) -> bool:
@@ -316,9 +312,7 @@ def _child_views_reversed(view: Container | AoT) -> Iterator[Container | AoT]:
     if isinstance(view, _array.AoT):
         yield from list.__reversed__(view)
     elif len(view._bindings) != len(view):  # noqa: SLF001
-        for child in reversed(dict.values(view)):
-            if _container._is_section(child) or isinstance(child, _array.AoT):  # noqa: SLF001
-                yield child
+        yield from filter(is_structural, reversed(dict.values(view)))
 
 
 def binding_has_header(parent: Container, key: str) -> bool:
@@ -326,7 +320,7 @@ def binding_has_header(parent: Container, key: str) -> bool:
     if key in parent._bindings:  # noqa: SLF001
         return False
     val = dict.get(parent, key)
-    if _container._is_section(val) or isinstance(val, _array.AoT):  # noqa: SLF001
+    if is_structural(val):
         return has_owned_headers(val)
     return False
 
@@ -346,10 +340,9 @@ def _relocatable_run(
     if anchor is not None and not _slot_is_linked(anchor, doc):
         return None
     value = dict.__getitem__(parent, key)
-    if _container._is_section(value) or isinstance(value, _array.AoT):  # noqa: SLF001
-        slots = owned_slots(value)
-    else:
-        slots = [parent._bindings[key]]  # noqa: SLF001
+    slots: list[Slot] = (
+        owned_slots(value) if is_structural(value) else [parent._bindings[key]]  # noqa: SLF001
+    )
     promotion = replacement.promotion
     if promotion is not None and _slot_is_linked(promotion.header, doc):
         header = promotion.header
@@ -592,7 +585,8 @@ def append_direct_kv(
     Updates ``c._bindings`` and its host's ``_body_tail``.
     """
     if c._kind is _Kind.IMPLICIT_SECTION:  # noqa: SLF001
-        if not reinstall_as_dotted and not has_dotted_kvs(c):
+        last = _last_dotted_kv(c)
+        if last is None and not reinstall_as_dotted:
             return _synthesise_header_then_insert_kv(c, key, value)
         names = [key]
         host = _nearest_header_host(c, names)
@@ -602,6 +596,7 @@ def append_direct_kv(
             tuple(names),
             value,
             leaf_parent=c,
+            after=last,
         )
         return None
     doc = c._attached_doc  # noqa: SLF001
@@ -823,7 +818,7 @@ def _unlink_keys(c: Container, keys: Sequence[str], *, materialise_empty: bool) 
         unlink_slot(slot, doc)
 
     for value, child_slots in plans:
-        if _container._is_section(value) or isinstance(value, _array.AoT):  # noqa: SLF001
+        if is_structural(value):
             _transplant_to_orphan(value, child_slots, doc)
         else:
             reset_displaced_views(value)
@@ -1052,15 +1047,16 @@ def install_dotted_kv_slot(
     value: Value,
     *,
     leaf_parent: Container,
+    after: Slot | None,
     key_parts: tuple[str, ...] | None = None,
     key_seps: tuple[str, ...] | None = None,
 ) -> None:
-    """Insert a single dotted-KV slot hosted by ``host``."""
+    """Insert a dotted KV below ``after``, or at the end of ``host``'s body."""
     assert len(leaf_keypath) >= 2
     doc = host._attached_doc  # noqa: SLF001
 
     # As in `_child_header_anchor`, pass our keys that directly follow.
-    anchor = _last_dotted_kv(leaf_parent) or host._body_tail  # noqa: SLF001
+    anchor = after or host._body_tail  # noqa: SLF001
     prefix = leaf_keypath[:-1]
     while (
         anchor is not None
@@ -1522,6 +1518,7 @@ def populate_promoted_inline_entries(
                 key_path,
                 value,
                 leaf_parent=leaf_parent,
+                after=_last_dotted_kv(leaf_parent),
                 key_parts=source.key_parts,
                 key_seps=source.key_seps,
             )
@@ -1976,10 +1973,7 @@ def attach_section_at(
     scalars: list[tuple[str, TomlInput]] = []
     structurals: list[tuple[str, TomlInput]] = []
     for k, v in pending:
-        if _container._is_inline_input(v):  # noqa: SLF001
-            scalars.append((k, v))
-        else:
-            structurals.append((k, v))
+        (structurals if is_structural(v) else scalars).append((k, v))
     for k, v in scalars:
         append_synth_kv(section, k, v)
     for k, v in structurals:
