@@ -180,7 +180,7 @@ def _mutate_container(
     keys = list(node.keys())
     # "clone_table" / "clone_aot" assign an already-attached Table / AoT
     # (same- or foreign-document) rather than a fresh dict, exercising
-    # `_attach_section` / `_attach_aot`'s clone paths. "set_new_structural"
+    # the copy path in `install_layout`. "set_new_structural"
     # builds a header-bearing ``[key]`` / ``[[key]]`` value from scratch
     # (not the plain-dict/-list inline forms `_rand_value` produces),
     # exercising the same structural-creation path whether ``node``

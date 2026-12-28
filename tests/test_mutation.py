@@ -13280,7 +13280,7 @@ def test_reposition_install_leaf_kv_with_no_preceding_header_is_left_unmoved() -
 
 
 def test_adopt_private_implicit_splices_before_head_when_host_body_empty() -> None:
-    """``adopt_private_implicit`` anchors a headerless orphan's rebased
+    """Adoption anchors a headerless orphan's rebased
     dotted content at its host's own direct-KV extent — but when the
     host (here the document root) has no direct KVs of its own yet
     (only section headers), that anchor is ``None`` even though the

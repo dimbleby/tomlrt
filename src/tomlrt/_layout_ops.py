@@ -1335,10 +1335,9 @@ def _build_section_leading(doc: Document) -> str:
 
 def attach_aot(
     parent: Container, key: str, aot: AoT, outer: _SourceCapture | None
-) -> PromotedHeader | None:
+) -> None:
     """Prepare borrowed inputs before replacement; publish with the first slot."""
     path = (*parent._path, key)  # noqa: SLF001
-    # An enclosing `reposition_install` has already unlinked the old value.
     departing = dict.get(parent, key)
     capture = _SourceCapture((parent,), outer, departing=departing)
     entries = [_prepare_entry(path, body, capture) for body in list(aot)]
@@ -1347,24 +1346,14 @@ def attach_aot(
         if departing is None
         else reposition_install(parent, key)
     )
-    with placement as replacement:
-        if aot._layout_root is not None:  # noqa: SLF001
-            assert not entries, "populated private AoTs move as whole blocks"
-            _release_private_binding(aot)
+    with placement:
         _bind_aot(parent, key, aot)
         list.clear(aot)
-        if not entries:
-            promotion = _materialise_empty_aot(aot)
-            dict.__setitem__(parent, key, aot)
-            if replacement is not None:
-                replacement.promotion = promotion
-            return promotion
         for index, entry in enumerate(entries):
             _install_entry(aot, entry)
             if index == 0:
                 dict.__setitem__(parent, key, aot)
             _populate_prepared_entry(entry, capture)
-    return None
 
 
 def _bind_aot(parent: Container, key: str, aot: AoT) -> None:
@@ -1669,39 +1658,62 @@ def extract_subtree_slots(src_table: Container) -> tuple[list[Slot], str]:
     return cloned, promoted
 
 
-def clone_headered_layout(
+def install_layout(
     parent: Container,
     key: str,
     source: Container | AoT,
+    *,
+    move: bool,
 ) -> PromotedHeader | None:
-    """Clone a header-bearing section, document, or AoT under ``parent[key]``.
+    """Install structural layout or an empty AoT under ``parent[key]``.
 
-    A table keeps its physical order and spelling, with an AoT entry's
-    own header normalised to a section. A document supplies its body,
-    without its file envelope, beneath a fresh destination header.
+    Moves retain their views; copies rebuild them after placement. Only
+    implicit sections can have dotted keys hosted above the new binding.
     """
     if isinstance(source, _array.AoT) and not source:
-        empty = _array.AoT()
-        _bind_aot(parent, key, empty)
-        dict.__setitem__(parent, key, empty)
-        return _materialise_empty_aot(empty)
+        if not move:
+            source = _array.AoT()
+        elif source._layout_root is not None:  # noqa: SLF001
+            _release_private_binding(source)
+        _bind_aot(parent, key, source)
+        promotion = _materialise_empty_aot(source)
+        dict.__setitem__(parent, key, source)
+        return promotion
+
     doc = parent._attached_doc  # noqa: SLF001
     target_path = (*parent._path, key)  # noqa: SLF001
-    slots = clone_graft_slots(
-        source,
-        target_path=target_path,
-        host_path=target_path,
-        nl=doc._newline,  # noqa: SLF001
+    implicit = (
+        isinstance(source, _container.Container)
+        and source._kind is _Kind.IMPLICIT_SECTION  # noqa: SLF001
     )
-    if isinstance(source, _container.Document):
-        header = synthetic_header(target_path, "", doc._newline)  # noqa: SLF001
-        slots.insert(0, header)
-    first = slots[0]
-    assert isinstance(first, StructuralHeaderSlot)
-    _retarget_separator(first, _build_section_leading(doc))
-    _splice_block_after(slots, _child_header_anchor(parent), doc)
-    _build_cloned_views(parent, slots)
-    _maybe_demote_synthetic_empty_header(parent)
+    host = _nearest_header_host(parent) if implicit else parent
+    host_path = host._path if implicit else target_path  # noqa: SLF001
+    if move:
+        slots = _move_private_subtree(source, parent, target_path, host_path=host_path)
+    else:
+        slots = clone_graft_slots(
+            source,
+            target_path=target_path,
+            host_path=host_path,
+            nl=doc._newline,  # noqa: SLF001
+        )
+        if isinstance(source, _container.Document):
+            slots.insert(0, synthetic_header(target_path, "", doc._newline))  # noqa: SLF001
+
+    if implicit:
+        slots = _splice_implicit_run(parent, host, slots, move=move)
+    else:
+        first = slots[0]
+        assert isinstance(first, StructuralHeaderSlot)
+        _retarget_separator(first, _build_section_leading(doc))
+        _splice_block_after(slots, _child_header_anchor(parent), doc)
+
+    if move:
+        dict.__setitem__(parent, key, source)
+    else:
+        _build_cloned_views(host, slots)
+    if not implicit:
+        _maybe_demote_synthetic_empty_header(parent)
     return None
 
 
@@ -1721,25 +1733,6 @@ def _release_private_binding(value: Container | AoT) -> None:
         node._body_tail = None  # noqa: SLF001
         node = node._parent  # noqa: SLF001
     value._host = None  # noqa: SLF001
-
-
-def adopt_private_block(
-    dest_parent: Container,
-    key: str,
-    value: Container | AoT,
-) -> None:
-    """Rehome a detached header-bearing block under ``dest_parent[key]``."""
-    doc = dest_parent._attached_doc  # noqa: SLF001
-    new_prefix = (*dest_parent._path, key)  # noqa: SLF001
-    slots = _move_private_subtree(value, dest_parent, new_prefix)
-
-    # A forward-declared descendant may physically precede value's header.
-    first = slots[0]
-    assert isinstance(first, StructuralHeaderSlot)
-    _retarget_separator(first, _build_section_leading(doc))
-    _splice_block_after(slots, _child_header_anchor(dest_parent), doc)
-    dict.__setitem__(dest_parent, key, value)
-    _maybe_demote_synthetic_empty_header(dest_parent)
 
 
 def _move_private_subtree(
@@ -1775,43 +1768,6 @@ def _move_private_subtree(
     return slots
 
 
-def adopt_private_implicit(
-    dest_parent: Container,
-    key: str,
-    value: Container,
-) -> None:
-    """Rehome a header-less (dotted) private-orphan section in place."""
-    new_prefix = (*dest_parent._path, key)  # noqa: SLF001
-    host = _nearest_header_host(dest_parent)
-    host_path = host._path  # noqa: SLF001
-
-    slots = _move_private_subtree(
-        value,
-        dest_parent,
-        new_prefix,
-        host_path=host_path,
-    )
-    slots = _splice_implicit_run(dest_parent, host, slots)
-    for s in slots:
-        if isinstance(s, KVSlot) and s.host_path == host_path:
-            _advance_body_tail(host, s)
-    dict.__setitem__(dest_parent, key, value)
-
-
-def clone_implicit_section(dest_parent: Container, key: str, source: Container) -> None:
-    """Clone an implicit section's physical run, preserving its dotted shape."""
-    doc = dest_parent._attached_doc  # noqa: SLF001
-    host = _nearest_header_host(dest_parent)
-    slots = clone_graft_slots(
-        source,
-        target_path=(*dest_parent._path, key),  # noqa: SLF001
-        host_path=host._path,  # noqa: SLF001
-        nl=doc._newline,  # noqa: SLF001
-    )
-    slots = _splice_implicit_run(dest_parent, host, slots)
-    _build_cloned_views(host, slots)
-
-
 def _spells_own_key(slot: Slot, depth: int) -> TypeGuard[KVSlot]:
     """Whether a subtree slot is a dotted KV hosted above its root."""
     return isinstance(slot, KVSlot) and len(slot.host_path) < depth
@@ -1829,7 +1785,7 @@ def split_subtree_slots(
 
 
 def _splice_implicit_run(
-    dest_parent: Container, host: Container, slots: list[Slot]
+    dest_parent: Container, host: Container, slots: list[Slot], *, move: bool
 ) -> list[Slot]:
     """Place an implicit subtree's body and blocks in their respective regions."""
     doc = host._attached_doc  # noqa: SLF001
@@ -1843,6 +1799,9 @@ def _splice_implicit_run(
             _ensure_leading_blank_line(old_head, doc)
         else:
             _splice_block_after(body, anchor, doc)
+        if move:
+            # Copies advance the tail as their slots are replayed.
+            host._body_tail = body[-1]  # noqa: SLF001
     if blocks:
         if slots[0] is blocks[0]:
             _retarget_separator(blocks[0], _build_section_leading(doc))
@@ -2120,7 +2079,7 @@ class _SourceCapture:
                 and self._available(value)
                 and not self._claim(value)
             ):
-                return _container._clone_private_layout(value)  # noqa: SLF001
+                return _container._copy_input(value)  # noqa: SLF001
             return value
         if is_inline_value(value):
             return value
@@ -2746,6 +2705,7 @@ __all__ = [
     "attach_aot",
     "attach_section_at",
     "delete_key",
+    "install_layout",
     "renormalise_aot_order",
     "reposition_install",
     "retarget_views",
