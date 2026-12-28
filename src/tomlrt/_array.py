@@ -371,7 +371,9 @@ class Array(_ViewBase, list[Any]):
 
     @override
     def reverse(self) -> None:
-        self._reorder(list(reversed(range(len(self)))))
+        items = self._value.items
+        reorder_owned(self._value, range(len(items)), items[::-1], self._doc_newline)
+        list.reverse(self)
 
     @override
     def sort(
@@ -380,20 +382,17 @@ class Array(_ViewBase, list[Any]):
         key: Callable[[Any], SupportsRichComparison] | None = None,
         reverse: bool = False,
     ) -> None:
-        n = len(self)
         order = sorted(
-            range(n),
-            key=lambda i: self[i] if key is None else key(self[i]),
+            range(len(self)),
+            key=self.__getitem__ if key is None else lambda i: key(self[i]),
             reverse=reverse,
         )
-        self._reorder(order)
-
-    def _reorder(self, order: list[int]) -> None:
-        """Apply index permutation to items, decoded list, and per-item comments."""
         items = self._value.items
         if not items:
             return
         new_items = [items[j] for j in order]
+        if new_items == items:
+            return
         new_decoded = [self[j] for j in order]
         reorder_owned(self._value, range(len(items)), new_items, self._doc_newline)
         list.__init__(self, new_decoded)

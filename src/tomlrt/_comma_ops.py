@@ -72,7 +72,7 @@ class Gap:
         """The row of a comma that shares it with neither item, and the lines above."""
         self.lower = text[first:last]
         """Lines directly above the right item."""
-        if end := comma_end(self.lower):
+        if self.lower and (end := comma_end(self.lower)):
             middle = self.lower
             start = middle.rfind("\n", 0, end) + 1
             stop = middle.find("\n", end) + 1
@@ -343,32 +343,43 @@ def reorder_owned(
 ) -> None:
     """Reorder selected items, which take their comments; all else stays put."""
     items = cv.items
-    incoming = {
-        pos: item
-        for pos, item in zip(owned_positions, new_owned, strict=True)
-        if items[pos] is not item
-    }
-    if not cv.has_own_comment():
-        texts = [items[pos].gap for pos in incoming]
-        for (pos, item), text in zip(incoming.items(), texts, strict=True):
-            items[pos] = item
-            item.gap = text
-        return
-    gaps = {i: get_gap(cv, i) for pos in incoming for i in (pos, pos + 1)}
-    comments = {items[pos]: gaps[pos + 1].comment for pos in incoming}
-    aboves = {items[pos]: gaps[pos].above for pos in incoming if "#" in gaps[pos].above}
-    indent = cache(partial(_value_indent, cv))
-    for pos, item in incoming.items():
-        gaps[pos + 1].set_comment(comments[item], nl, indent)
-        gap = gaps[pos]
-        above = aboves.get(item, "")
-        if "#" in gap.above:
-            gap.set_above(above, nl, indent)
-        elif above:
-            # Blank lines stay where they are.
-            gap.set_above(gap.above + above, nl, indent)
-    for pos, item in incoming.items():
+    gaps: dict[int, Gap] = {}
+
+    def gap_at(i: int) -> Gap:
+        """Both neighbours may need to edit the same gap."""
+        if i not in gaps:
+            gaps[i] = get_gap(cv, i)
+        return gaps[i]
+
+    # Raw gaps stay at their positions. Only comments follow the moving items.
+    comments: dict[_CV_ItemT, str] = {}
+    aboves: dict[_CV_ItemT, str] = {}
+    moves: list[tuple[int, _CV_ItemT, str]] = []
+    for pos, incoming in zip(owned_positions, new_owned, strict=True):
+        item = items[pos]
+        if item is incoming:
+            continue
+        moves.append((pos, incoming, item.gap))
+        if "#" in item.gap and (comment := gap_at(pos + 1).comment):
+            comments[item] = comment
+        before = items[pos - 1].gap if pos else cv.opening
+        if "#" in before and "#" in (above := gap_at(pos).above):
+            aboves[item] = above
+
+    if comments or aboves:
+        indent = cache(partial(_value_indent, cv))
+        for pos, item, _ in moves:
+            if items[pos] in comments or item in comments:
+                gap_at(pos + 1).set_comment(comments.get(item, ""), nl, indent)
+            if items[pos] in aboves:
+                gap_at(pos).set_above(aboves.get(item, ""), nl, indent)
+            elif item in aboves:
+                gap = gap_at(pos)
+                gap.set_above(gap.above + aboves[item], nl, indent)
+
+    for pos, item, text in moves:
         items[pos] = item
+        item.gap = text
     for i, gap in gaps.items():
         set_gap(cv, i, gap)
 
