@@ -3808,6 +3808,50 @@ def test_aot_slice_reordering_moves_each_comment_once() -> None:
         """)
 
 
+def test_aot_slice_that_prepends_leaves_comments_with_the_entry_they_describe() -> None:
+    doc = tomlrt.loads(
+        td("""
+        v = 1
+
+        # about a
+          [['items']] # a
+          n = 1
+        """)
+    )
+    items = doc.aot("items")
+    a = items[0]
+    items[:] = [{"n": 0}, *items]
+    assert items[1] is a
+    assert tomlrt.dumps(doc) == td("""
+        v = 1
+
+          [['items']]
+          n = 0
+
+        # about a
+          [['items']] # a
+          n = 1
+        """)
+
+
+def test_aot_slice_moves_a_header_that_ends_the_file() -> None:
+    src = td("""
+        [[items]]
+        n = 1
+
+        [[items]] # last
+        """)
+    doc = tomlrt.loads(src.removesuffix("\n"))
+    items = doc.aot("items")
+    items[::-1] = items
+    assert tomlrt.dumps(doc) == td("""
+        [[items]] # last
+
+        [[items]]
+        n = 1
+        """)
+
+
 def test_emptied_table_keeps_the_comments_of_its_last_key() -> None:
     doc = tomlrt.loads("# about\n[a.b] # c\nk = 1\n\n[[rows]]\nv = 1\n")
     del doc["a"]["b"]
