@@ -86,7 +86,8 @@ class Slot:
         """
         raise NotImplementedError
 
-    def render(self) -> str:
+    def render_into(self, out: list[str]) -> None:
+        """Append the slot's text to ``out``, a fragment buffer joined once."""
         raise NotImplementedError
 
 
@@ -159,11 +160,13 @@ class KVSlot(Slot):
         )
 
     @override
-    def render(self) -> str:
-        return (
+    def render_into(self, out: list[str]) -> None:
+        out.append(
             f"{self.leading}{render_dotted(self.key_parts, self.key_seps)}"
-            f"{self.pre_eq}={self.post_eq}{self.value.render()}{self.eol}"
+            f"{self.pre_eq}={self.post_eq}"
         )
+        self.value.render_into(out)
+        out.append(self.eol)
 
 
 class StructuralHeaderSlot(Slot):
@@ -240,9 +243,9 @@ class StructuralHeaderSlot(Slot):
         )
 
     @override
-    def render(self) -> str:
+    def render_into(self, out: list[str]) -> None:
         open_br, close_br = ("[[", "]]") if self.is_aot else ("[", "]")
-        return (
+        out.append(
             f"{self.leading}{open_br}{self.inner_pre}"
             f"{render_dotted(self.key_parts, self.key_seps)}"
             f"{self.inner_post}{close_br}{self.eol}"
