@@ -272,7 +272,7 @@ them. Read roughly in this order:
   one canonical implementation; this module just resolves the
   outermost inline-table for a dotted key, files / unfiles the
   matching `InlineTableEntry`, and forwards to `splice_in` /
-  `splice_out` / `reorder_owned`. Dotted-prefix removal resolves the
+  `splice_out_entries` / `reorder_owned`. Dotted-prefix removal resolves the
   logical subtree's indexed entries without scanning unrelated siblings.
   Also exposes the inline-table
   multi-line control (`set_inline_multiline` / `ensure_inline_multiline`)

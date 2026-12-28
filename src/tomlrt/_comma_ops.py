@@ -17,7 +17,6 @@ from functools import cache, partial
 from itertools import pairwise
 from typing import TYPE_CHECKING, Final, TypeVar
 
-from tomlrt._list_ops import delete_runs, index_runs
 from tomlrt._trivia import (
     emptied_bracket_pad,
     leading_ws,
@@ -31,7 +30,12 @@ from tomlrt._values import CommaItem
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
-    from tomlrt._values import CommaValue
+    from tomlrt._values import (
+        ArrayValue,
+        CommaValue,
+        InlineTableEntry,
+        InlineTableValue,
+    )
 
 
 _CV_ItemT = TypeVar("_CV_ItemT", bound=CommaItem)
@@ -295,15 +299,6 @@ def splice_insert(
     cv.items[index:index] = new_items
 
 
-def clear_items(cv: CommaValue[_CV_ItemT]) -> None:
-    """Empty a nonempty value, preserving bracket trivia."""
-    gap = get_gap(cv, len(cv.items))
-    closing = split_line(gap.head)[2] + gap.above + gap.tail[comma_end(gap.tail) :]
-    cv.opening = emptied_bracket_pad(cv.opening, closing)
-    cv.items.clear()
-    cv.reset_multiline_cache()
-
-
 def _close_up(left: Gap, right: Gap, *, closing: bool, nl: str) -> Gap:
     """Join the gaps either side of a removed run.
 
@@ -326,28 +321,49 @@ def _close_up(left: Gap, right: Gap, *, closing: bool, nl: str) -> Gap:
     return right
 
 
-def splice_out(
-    cv: CommaValue[_CV_ItemT], removed_indices: Sequence[int], nl: str
-) -> None:
-    """Remove valid distinct item indices and join the surviving gaps."""
-    assert removed_indices
-    end = len(cv.items)
-    if len(removed_indices) == end:
-        clear_items(cv)
+def _join_gap(cv: CommaValue[_CV_ItemT], start: int, stop: int, nl: str) -> None:
+    """Repair one boundary while both neighbours are still in place."""
+    left, right = get_gap(cv, start), get_gap(cv, stop)
+    if start:
+        left = _close_up(left, right, closing=stop == len(cv.items), nl=nl)
+    elif stop < len(cv.items):
+        left.set_above(right.above, nl, partial(_value_indent, cv))
+    else:
+        closing = (
+            split_line(right.head)[2]
+            + right.above
+            + right.tail[comma_end(right.tail) :]
+        )
+        cv.opening = emptied_bracket_pad(cv.opening, closing)
         return
-    indent = partial(_value_indent, cv)
-    runs = index_runs(sorted(removed_indices))
-    for start, stop in runs:
-        left, right = get_gap(cv, start), get_gap(cv, stop)
-        if start:
-            left = _close_up(left, right, closing=stop == end, nl=nl)
-        else:
-            left.set_above(right.above, nl, indent)
-        set_gap(cv, start, left)
-    delete_runs(cv.items, runs)
-    # Removal can lose the only newline but cannot introduce one.
-    if cv.is_multiline():
-        cv.reset_multiline_cache()
+    set_gap(cv, start, left)
+
+
+def splice_out(cv: ArrayValue, selection: slice, nl: str) -> None:
+    """Remove a non-empty, ascending array slice."""
+    indices = range(len(cv.items))[selection]
+    if indices.step == 1:
+        _join_gap(cv, indices.start, indices.stop, nl)
+    else:
+        for i in indices:
+            _join_gap(cv, i, i + 1, nl)
+    del cv.items[selection]
+    cv.items_removed()
+
+
+def splice_out_entries(cv: InlineTableValue, indices: list[int], nl: str) -> None:
+    """Remove sorted entries, retaining intervening siblings in a single splice."""
+    retained: list[InlineTableEntry] = []
+    start = indices[0]
+    for left, right in pairwise(indices):
+        if right != left + 1:
+            _join_gap(cv, start, left + 1, nl)
+            retained.extend(cv.items[left + 1 : right])
+            start = right
+    stop = indices[-1] + 1
+    _join_gap(cv, start, stop, nl)
+    cv.items[indices[0] : stop] = retained
+    cv.items_removed()
 
 
 def reorder_owned(
@@ -424,7 +440,6 @@ def project_layout(
 
 __all__ = [
     "Gap",
-    "clear_items",
     "get_gap",
     "project_layout",
     "reorder_owned",
@@ -433,4 +448,5 @@ __all__ = [
     "splice_in",
     "splice_insert",
     "splice_out",
+    "splice_out_entries",
 ]

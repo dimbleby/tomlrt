@@ -20,7 +20,6 @@ from tomlrt._comma_comments import (
     CommaLeadingView,
 )
 from tomlrt._comma_ops import (
-    clear_items,
     reorder_owned,
     separator,
     splice_in,
@@ -331,15 +330,11 @@ class Array(_ViewBase, list[Any]):
 
     @override
     def clear(self) -> None:
-        if not self:
-            return
-        _layout_ops.reset_displaced_views(*self)
-        clear_items(self._value)
-        list.clear(self)
+        del self[:]
 
     @override
     def pop(self, index: SupportsIndex = -1) -> Any:
-        i = _norm_index(index, len(self), "pop")
+        i = _norm_index(self, index, "pop")
         decoded = self[i]
         del self[i]
         return decoded
@@ -432,7 +427,7 @@ class Array(_ViewBase, list[Any]):
             return
         # int index: reject before synthesising or mutating any CST, to
         # match the IndexError ``list.__setitem__`` raises for a bad index.
-        i = _norm_index(index, len(self._value.items), "list assignment")
+        i = _norm_index(self._value.items, index, "list assignment")
         self._validate_item(value)
         if self[i] is value:
             return
@@ -441,16 +436,12 @@ class Array(_ViewBase, list[Any]):
 
     @override
     def __delitem__(self, index: SupportsIndex | slice) -> None:
-        items = self._value.items
-        if isinstance(index, slice):
-            removed = list(range(*index.indices(len(items))))
-            if not removed:
-                return
-        else:
-            removed = [_norm_index(index, len(items), "list assignment")]
-        _layout_ops.reset_displaced_views(*(self[i] for i in removed))
-        list.__delitem__(self, index if isinstance(index, slice) else removed[0])
-        splice_out(self._value, removed, self._doc_newline)
+        selection = _deletion_slice(self._value.items, index)
+        if selection is not None:
+            for item in list.__getitem__(self, selection):
+                _layout_ops.reset_displaced_views(item)
+            list.__delitem__(self, selection)
+            splice_out(self._value, selection, self._doc_newline)
 
     @override
     def __iadd__(self, values: Iterable[Any]) -> Self:
@@ -496,19 +487,46 @@ def _norm_insert_index(index: SupportsIndex, n: int) -> int:
     return max(0, n + i) if i < 0 else min(i, n)
 
 
-def _norm_index(index: SupportsIndex, n: int, action: str) -> int:
+def _norm_index(target: Sequence[object], index: SupportsIndex, action: str) -> int:
     """Return non-negative in-range index, or raise IndexError.
 
     ``action`` is used verbatim in the error message
     (e.g. ``"pop"`` → ``"pop index out of range"``).
     """
     i = operator.index(index)
+    n = len(target)
     if i < 0:
         i += n
     if i < 0 or i >= n:
         msg = f"{action} index out of range"
         raise IndexError(msg)
     return i
+
+
+def _slice_indices(target: Sequence[object], index: slice) -> range:
+    """Coerce in list order before measuring a target that __index__ can resize."""
+    step = 1 if index.step is None else operator.index(index.step)
+    if step == 0:
+        msg = "slice step cannot be zero"
+        raise ValueError(msg)
+    start = None if index.start is None else operator.index(index.start)
+    stop = None if index.stop is None else operator.index(index.stop)
+    return range(len(target))[start:stop:step]
+
+
+def _deletion_slice(
+    target: Sequence[object], index: SupportsIndex | slice
+) -> slice | None:
+    """Resolve user indices once and visit the selected positions in file order."""
+    if not isinstance(index, slice):
+        i = _norm_index(target, index, "list assignment")
+        return slice(i, i + 1, 1)
+    indices = _slice_indices(target, index)
+    if not indices:
+        return None
+    if indices.step < 0:
+        indices = indices[::-1]
+    return slice(indices.start, indices.stop, indices.step)
 
 
 def _prepare_slice_assignment(
@@ -520,9 +538,8 @@ def _prepare_slice_assignment(
     except TypeError as exc:
         msg = "can only assign an iterable"
         raise TypeError(msg) from exc
-    start, stop, step = index.indices(len(target))
-    indices = range(start, stop, step)
-    if step != 1 and len(values) != len(indices):
+    indices = _slice_indices(target, index)
+    if indices.step != 1 and len(values) != len(indices):
         msg = (
             f"attempt to assign sequence of size {len(values)} "
             f"to extended slice of size {len(indices)}"
@@ -595,35 +612,24 @@ class AoT(_ViewBase, list["Table"]):
 
     @override
     def pop(self, index: SupportsIndex = -1) -> Table:
-        i = _norm_index(index, len(self), "pop")
+        i = _norm_index(self, index, "pop")
         if self._layout_root is None:
             return list.pop(self, i)
-        return _layout_ops.remove_aot_entries(self, (i,))[0]
+        return _layout_ops.remove_aot_entries(self, slice(i, i + 1))[0]
 
     @override
     def __delitem__(self, index: SupportsIndex | slice) -> None:
-        if isinstance(index, slice):
-            if self._layout_root is None:
-                list.__delitem__(self, index)
-                return
-            indices = sorted(range(*index.indices(len(self))))
-            if indices:
-                _layout_ops.remove_aot_entries(self, indices)
+        selection = _deletion_slice(self, index)
+        if selection is None:
             return
-        i = _norm_index(index, len(self), "list assignment")
         if self._layout_root is None:
-            list.__delitem__(self, i)
-            return
-        _layout_ops.remove_aot_entries(self, (i,))
+            list.__delitem__(self, selection)
+        else:
+            _layout_ops.remove_aot_entries(self, selection)
 
     @override
     def clear(self) -> None:
-        if self._layout_root is None:
-            list.clear(self)
-            return
-        n = len(self)
-        if n:
-            _layout_ops.remove_aot_entries(self, range(n))
+        del self[:]
 
     @overload
     def __setitem__(
@@ -654,7 +660,7 @@ class AoT(_ViewBase, list["Table"]):
                 return
             _layout_ops.assign_aot_entries(self, indices, typed_values)
             return
-        i = _norm_index(index, len(self), "list assignment")
+        i = _norm_index(self, index, "list assignment")
         entry = self._prepare_entries((value,))[0]
         if self._layout_root is None:
             if self[i] is not entry:

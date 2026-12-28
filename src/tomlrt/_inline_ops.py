@@ -22,7 +22,7 @@ from tomlrt._comma_ops import (
     reorder_owned,
     separator,
     splice_in,
-    splice_out,
+    splice_out_entries,
 )
 from tomlrt._format import set_comma_value_multiline
 from tomlrt._kind import _Kind
@@ -203,7 +203,7 @@ def _remove_entries(iv: InlineTableValue, indices: list[int], nl: str) -> None:
         del iv._key_index[iv.items[index].key_path]  # noqa: SLF001
     if not iv._key_index:  # noqa: SLF001
         iv._key_index.clear()  # noqa: SLF001
-    splice_out(iv, indices, nl)
+    splice_out_entries(iv, indices, nl)
 
 
 def reorder_inline(c: Container, new_key_order: list[str]) -> None:

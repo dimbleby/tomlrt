@@ -1313,13 +1313,24 @@ def test_array_slice_normalizes_an_index_protocol_step_once() -> None:
 
         def __index__(self) -> int:
             self.calls += 1
-            return 1
+            return self.calls
 
     step = Step()
     doc = tomlrt.loads("xs = [1, 2, 3]\n")
     doc.array("xs")[slice(1, 2, step)] = [22, 33]
     assert tomlrt.dumps(doc) == "xs = [1, 22, 33, 3]\n"
     assert step.calls == 1
+    del doc.array("xs")[::step]
+    out = tomlrt.dumps(doc)
+    assert out == "xs = [22, 3]\n"
+    assert _reparses(out) == doc.to_dict()
+    assert step.calls == 2
+
+
+def test_array_slice_deletion_rejects_zero_step() -> None:
+    doc = tomlrt.loads("xs = [1, 2]\n")
+    with pytest.raises(ValueError, match="slice step cannot be zero"):
+        del doc.array("xs")[::0]
 
 
 def test_array_setitem_slice_matches_list_semantics() -> None:
@@ -2155,10 +2166,11 @@ def test_inline_prefix_removal_keeps_disjoint_survivor_runs() -> None:
     assert _reparses(expected) == doc.to_dict()
 
 
-def test_array_delete_strided_slice_keeps_every_seam_comment() -> None:
+@pytest.mark.parametrize("selection", [slice(1, None, 2), slice(-2, None, -2)])
+def test_array_delete_strided_slice_keeps_every_seam_comment(selection: slice) -> None:
     """Two interior seams in one removal: each survivor keeps its own block."""
     doc = tomlrt.loads(_SEAM_ARRAY)
-    del doc.array("arr")[1::2]
+    del doc.array("arr")[selection]
     out = tomlrt.dumps(doc)
     assert out == td("""
         arr = [
@@ -2921,7 +2933,8 @@ def test_aot_bulk_removal_preserves_held_entry_header_spacing() -> None:
         """)
 
 
-def test_aot_delitem_slice_with_step() -> None:
+@pytest.mark.parametrize("selection", [slice(None, None, 2), slice(-2, None, -2)])
+def test_aot_delitem_slice_with_step(selection: slice) -> None:
     doc = tomlrt.loads(
         td("""
             [[p]]
@@ -2935,7 +2948,7 @@ def test_aot_delitem_slice_with_step() -> None:
             """),
     )
     aot = doc.aot("p")
-    del aot[::2]
+    del aot[selection]
     out = tomlrt.dumps(doc)
     assert out == td("""
         [[p]]
