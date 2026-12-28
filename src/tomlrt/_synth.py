@@ -392,18 +392,21 @@ def _emit(
         sub = node.path
         for entry in node.entries:
             entry_header = None
-            body = None
+            body: Sequence[Slot] = ()
+            blocks: Sequence[Slot] = ()
             if isinstance(entry, Container):
-                entry_header, body = clone_aot_entry_layout(entry, path=sub, nl=nl)
+                entry_header, body, blocks = clone_aot_entry_layout(
+                    entry, path=sub, nl=nl
+                )
             if entry_header is None:
                 entry_header = synthetic_header(sub, "", nl, opens_entry=True)
             _retarget_separator(entry_header, "" if not out else nl)
             out.append(entry_header)
-            if body is None:
-                assert isinstance(entry, _Plan)
+            if isinstance(entry, _Plan):
                 _emit(entry, out, nl, header=False)
             else:
                 out.extend(body)
+                out.extend(blocks)
 
 
 def _graft_segments(

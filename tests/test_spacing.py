@@ -588,9 +588,35 @@ def test_aot_resizing_replacement_preserves_copied_body_indent() -> None:
                 x = 2
 
           [[items]]
-            x = 3
-            y = 4
+                x = 3
+                y = 4
         """)
+
+
+def test_aot_slice_insertion_indents_like_insert() -> None:
+    src = td("""
+        [[items]]
+        x = 1
+
+        [[items]]
+          x = 2
+        """)
+    sliced = tomlrt.loads(src)
+    sliced.aot("items")[1:1] = [{"x": 9}]
+    inserted = tomlrt.loads(src)
+    inserted.aot("items").insert(1, {"x": 9})
+    expected = td("""
+        [[items]]
+        x = 1
+
+        [[items]]
+        x = 9
+
+        [[items]]
+          x = 2
+        """)
+    assert tomlrt.dumps(sliced) == expected
+    assert tomlrt.dumps(inserted) == expected
 
 
 def test_aot_replacement_preserves_copied_dotted_child_indent() -> None:

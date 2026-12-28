@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the table's other sections, if the table's header is no longer needed.
 - Adding a section below an indented header that it makes redundant no longer
   doubles the indentation, or indents a comment instead of the new header.
+- Keys of entries added to an array of tables by assigning to a slice are now
+  indented as `insert()` and `append()` indent them.
 - Replacing the only key of a dotted table, such as `a.b = 1`, with an empty `AoT`
   now writes `a.b = []` rather than adding an `[a]` header.
 

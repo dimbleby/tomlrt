@@ -902,11 +902,8 @@ def _promote_implicit(
 def _terminate_unless_tail(slot: Slot, doc: Document) -> None:
     """Ensure ``slot`` has a trailing newline, unless it is now the doc tail.
 
-    A slot cloned or moved from a no-final-newline source (it was
-    previously the very last slot there) can arrive with no trailing
-    newline of its own. That's fine if it lands at this doc's own tail
-    too, but anywhere else it now runs into whatever follows on the
-    same line.
+    The last line of a file may lack one, and keeps it that way only while
+    it is last.
     """
     if slot is not doc._tail:  # noqa: SLF001
         ensure_terminator(slot, doc._newline)  # noqa: SLF001
@@ -1285,17 +1282,10 @@ def clone_graft_slots(
     host_path: tuple[str, ...],
     nl: str,
 ) -> list[Slot]:
-    """Deep-clone ``view``'s block, rebased to ``target_path``."""
-    own_header = view._header if isinstance(view, _container.Container) else None  # noqa: SLF001
-    cloned, _head = _clone_entry_slots(
-        owned_slots(view),
-        head_is_aot=False,
-        src_depth=_subtree_depth(view),
-        target_prefix=target_path,
-        dst_newline=nl,
-        head=own_header,
-        host_path=host_path,
-    )
+    """Copy ``view``'s block, rebased to ``target_path``."""
+    cloned, header = _clone_subtree(view, target_path, host_path, nl)
+    if header is not None:
+        header.is_aot = False
     return cloned
 
 
@@ -1371,23 +1361,13 @@ def extract_subtree_slots(src_table: Container) -> tuple[list[Slot], str]:
     doc = src_table._layout_root  # noqa: SLF001
     assert doc is not None, "subtree extraction requires an attached container"
     nl = doc._newline  # noqa: SLF001
-    # A forward-declared descendant can precede the table's own header.
-    head = src_table._header  # noqa: SLF001
-    src_slots = owned_slots(src_table)
-    assert src_slots, "implicit section has no slots"
-
-    cloned, cloned_head = _clone_entry_slots(
-        src_slots,
-        head_is_aot=False,
-        src_depth=_subtree_depth(src_table),
-        target_prefix=(),
-        dst_newline=nl,
-        head=head,
-    )
+    cloned, header = _clone_subtree(src_table, (), (), nl)
+    assert cloned, "implicit section has no slots"
     promoted = ""
-    if cloned_head is not None:
-        promoted = _promoted_header_comments(cloned_head, nl)
-        cloned = [s for s in cloned if s is not cloned_head]
+    if header is not None:
+        promoted = _promoted_header_comments(header, nl)
+        # A forward-declared descendant can precede it.
+        cloned.remove(header)
     cloned = _hoist_root_level_kvs(cloned, doc)
     if cloned:
         # The run starts a document of its own: it keeps the comment
@@ -1562,37 +1542,22 @@ def _rebase_slot(
     )
 
 
-def _clone_entry_slots(
-    src_slots: list[Slot],
-    *,
-    head_is_aot: bool,
-    src_depth: int,
-    target_prefix: tuple[str, ...],
-    dst_newline: str | None,
-    head: StructuralHeaderSlot | None = None,
-    host_path: tuple[str, ...] | None = None,
+def _clone_subtree(
+    view: Container | AoT, path: tuple[str, ...], host_path: tuple[str, ...], nl: str
 ) -> tuple[list[Slot], StructuralHeaderSlot | None]:
-    r"""Deep-clone a slot run with path rebasing.
-
-    ``head``, if given, identifies ``src_slots``' own boundary header by
-    identity; its clone takes ``head_is_aot`` so a table header can be
-    converted to an AoT entry header and vice versa. Nested ``[[..]]``
-    headers preserve their ``is_aot`` flag automatically.
-    """
-    if host_path is None:
-        host_path = target_prefix
+    """Copy ``view``'s slots, rebased to ``path``, and pick out its own header."""
+    depth = _subtree_depth(view)
+    own = None if isinstance(view, _array.AoT) else view._header  # noqa: SLF001
     cloned: list[Slot] = []
-    cloned_head: StructuralHeaderSlot | None = None
-    for s in src_slots:
-        c = s.clone()
-        if dst_newline is not None:
-            _rebase_slot(c, src_depth, target_prefix, host_path, dst_newline)
-        if isinstance(c, StructuralHeaderSlot) and s is head:
-            c.is_aot = head_is_aot
-            cloned_head = c
-        cloned.append(c)
-
-    return cloned, cloned_head
+    header: StructuralHeaderSlot | None = None
+    for slot in owned_slots(view):
+        copy = slot.clone()
+        _rebase_slot(copy, depth, path, host_path, nl)
+        cloned.append(copy)
+        if slot is own:
+            assert isinstance(copy, StructuralHeaderSlot)
+            header = copy
+    return cloned, header
 
 
 def _build_cloned_views(root: Container, slots: list[Slot]) -> None:
@@ -1667,16 +1632,11 @@ def _aot_append_anchor(aot: AoT, place: Place | None) -> Slot | None:
 
 def remove_aot_entries(aot: AoT, selection: slice) -> list[Table]:
     """Detach a non-empty slice of entries in document order."""
-    parent = aot._host  # noqa: SLF001
-    assert parent is not None
     popped_entries = list.__getitem__(aot, selection)
     _orphan_aot_entries(aot, popped_entries)
     list.__delitem__(aot, selection)
-
-    last_key = aot._name  # noqa: SLF001
-    if len(aot) == 0 and last_key not in parent._bindings:  # noqa: SLF001
+    if not aot:
         _materialise_empty_aot(aot)
-
     return popped_entries
 
 
@@ -1700,31 +1660,13 @@ def clone_aot_entry_layout(
     *,
     path: tuple[str, ...],
     nl: str,
-) -> tuple[StructuralHeaderSlot | None, list[Slot]]:
-    """Clone a structural source as an AoT header and body ready for publication."""
-    slots = owned_slots(source)
-    head = source._header  # noqa: SLF001
-    cloned, cloned_head = _clone_entry_slots(
-        slots,
-        head_is_aot=True,
-        src_depth=_subtree_depth(source),
-        target_prefix=path,
-        dst_newline=nl,
-        head=head,
-    )
-    return cloned_head, _aot_entry_body(cloned, cloned_head, path)
-
-
-def _aot_entry_body(
-    slots: Iterable[Slot],
-    header: StructuralHeaderSlot | None,
-    path: tuple[str, ...],
-) -> list[Slot]:
-    """Put an entry's own body before its forward-declared descendants."""
-    body, blocks = split_subtree_slots(
-        (slot for slot in slots if slot is not header), len(path) + 1
-    )
-    return body + blocks
+) -> tuple[StructuralHeaderSlot | None, list[KVSlot], list[Slot]]:
+    """Copy a structural source as an AoT entry's header, body and blocks."""
+    slots, header = _clone_subtree(source, path, path, nl)
+    if header is not None:
+        header.is_aot = True
+        slots.remove(header)
+    return header, *split_subtree_slots(slots, len(path) + 1)
 
 
 def _install_entry(
@@ -1751,7 +1693,8 @@ def _install_entry(
     table = section if free else _container.Table()
     assert isinstance(table, _container.Table)
     own_header: StructuralHeaderSlot | None = None
-    slots: list[Slot] = []
+    own_body: list[KVSlot] = []
+    blocks: list[Slot] = []
     items: list[tuple[str, TomlInput]] = []
     if section is None or section._layout_root is None:  # noqa: SLF001
         items = list(_mapping_items(body))
@@ -1759,9 +1702,11 @@ def _install_entry(
     elif free:
         slots = _move_private_subtree(table, aot, path, path)
         own_header = table._header  # noqa: SLF001
-        slots = _aot_entry_body(slots, own_header, path)
+        if own_header is not None:
+            slots.remove(own_header)
+        own_body, blocks = split_subtree_slots(slots, len(path) + 1)
     else:
-        own_header, slots = clone_aot_entry_layout(
+        own_header, own_body, blocks = clone_aot_entry_layout(
             section,
             path=path,
             nl=doc._newline,  # noqa: SLF001
@@ -1782,13 +1727,11 @@ def _install_entry(
         list.insert(aot, index, table)
     table._wire(layout_root=doc, parent=aot, name=aot._name)  # noqa: SLF001
     _bind_own_header(table, header)
+    slots = [*own_body, *blocks]
     _splice_block_after(slots, header, doc)
-    if free:
-        cur = header._next  # noqa: SLF001
-        while isinstance(cur, KVSlot) and cur.host_path == path:
-            table._body_tail = cur  # noqa: SLF001
-            cur = cur._next  # noqa: SLF001
-    elif slots:
+    if own_body:
+        table._body_tail = own_body[-1]  # noqa: SLF001
+    if slots and not free:
         _build_cloned_views(table, slots)
     _maybe_demote_synthetic_empty_header(parent)
     _fill(table, items, body_indent)
@@ -1833,15 +1776,16 @@ def _vacate_entry(
     old = previous._header  # noqa: SLF001
     assert old is not None
     own = body._header if isinstance(body, _container.Container) else None  # noqa: SLF001
-    header = own.clone() if own is not None and id(body) in reused else old.clone()
+    moving = own if id(body) in reused else None
+    header = (moving or old).clone()
     header.leading = _leading_at(header, old)
-    if id(body) not in reused and id(previous) in reused:
-        header.leading = _with_leading_comment_block(header.leading, "")
-        header.eol = split_line(header.eol)[2]
     ensure_terminator(header, doc._newline)  # noqa: SLF001
-    incoming = _declaration_comments(own, nl=doc._newline)  # noqa: SLF001
-    if any(incoming):
-        _merge_comments(header, incoming, _declaration_comments(header))
+    if moving is None:
+        if id(previous) in reused:
+            header.leading = _with_leading_comment_block(header.leading, "")
+            header.eol = split_line(header.eol)[2]
+        incoming = _declaration_comments(own, nl=doc._newline)  # noqa: SLF001
+        _merge_comments(header, incoming, ("", ""))
     insert_before(old, header, doc)
     vacant = _container.Table()
     vacant._wire(layout_root=doc, parent=aot, name=aot._name)  # noqa: SLF001
@@ -1863,9 +1807,6 @@ def assign_aot_entries(
     doc = aot._attached_doc  # noqa: SLF001
     old_head = doc._head  # noqa: SLF001
     indents = [_body_indent(aot[index]) for _, index in changed]
-    added_indent = (
-        _body_indent(aot[min(indices.start, len(aot) - 1)]) if added and aot else None
-    )
     departing = [aot[i] for i in sorted([*(i for _, i in changed), *removed])]
     reused = {id(entry) for entry in departing} & {id(body) for body in bodies}
     for offset, index in changed:
@@ -1883,8 +1824,7 @@ def assign_aot_entries(
             header=aot[index]._header,  # noqa: SLF001
             body_indent=body_indent,
         )
-    for index, body in enumerate(added, indices.start + len(indices)):
-        _install_entry(aot, body, index, body_indent=added_indent)
+    insert_aot_entries(aot, added, index=indices.start + len(indices))
     _keep_new_head_comments_attached(doc, old_head)
 
 
