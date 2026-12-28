@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from tomlrt._trivia import split_line, split_lines
+from tomlrt._trivia import split_lines
 
 
 def _validate_comment_controls(text: str) -> None:
@@ -79,11 +79,6 @@ def _validate_comment_seq(value: object, name: str) -> tuple[str, ...]:
     )
 
 
-def _decode_comment(raw: str) -> str:
-    """Strip the leading ``#`` and one optional space from a raw comment."""
-    return raw.removeprefix("#").removeprefix(" ")
-
-
 def _encode_comment(text: str) -> str:
     """Encode a logical comment into a raw ``# ...`` form."""
     if text == "":
@@ -91,16 +86,17 @@ def _encode_comment(text: str) -> str:
     return f"# {text}"
 
 
-def _line_to_comment(line: str) -> str | None:
-    """Decoded comment text for a line, or ``None`` if it has no comment."""
-    comment = split_line(line)[1]
-    return _decode_comment(comment) if comment else None
+def _decode_comment(line: str) -> str | None:
+    """Skip the first ``#`` and one optional space, or return None if absent."""
+    if "#" not in line:
+        return None
+    return line.partition("#")[2].removeprefix(" ").rstrip("\r\n")
 
 
 def _lines_to_comments(t: str) -> tuple[str, ...]:
     """Extract one decoded comment per line of ``t`` that carries one."""
     return tuple(
-        c for line in split_lines(t) if (c := _line_to_comment(line)) is not None
+        c for line in split_lines(t) if (c := _decode_comment(line)) is not None
     )
 
 
@@ -174,7 +170,6 @@ __all__ = [
     "_decode_comment",
     "_encode_comment",
     "_extract_leading_comments",
-    "_line_to_comment",
     "_lines_to_comments",
     "_render_comment_lines",
     "_set_attached_block",

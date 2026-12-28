@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Editing an array or inline table no longer loses or misplaces the second
+  comment when an item and its comma each have a comment.
 - `doc.update(...)` now adds a table that you removed from a document, rather
   than a copy of it, just as `doc[key] = table` does.
 - Reordering or filtering an array of tables by assigning to a slice, such as

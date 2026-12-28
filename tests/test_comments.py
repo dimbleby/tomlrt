@@ -3708,6 +3708,136 @@ def test_sort_preserves_standalone_comma_row_without_creating_blank() -> None:
     assert dict(doc.array("x").leading_block) == {}
 
 
+def test_insert_preserves_the_preceding_items_line_endings() -> None:
+    src = td("""
+        x = [
+          0
+         ,1 # item@
+         , # separator
+          2
+        ]
+    """).replace("@", "\r")
+    doc = tomlrt.loads(src)
+    doc.array("x").insert(2, 4)
+    assert tomlrt.dumps(doc) == td("""
+        x = [
+          0
+         ,1 # item@
+         , # separator
+          4@
+         ,
+          2
+        ]
+    """).replace("@", "\r")
+
+
+def test_tail_deletion_preserves_the_preceding_entries_line_endings() -> None:
+    src = td("""
+        t = {
+          a = 1 # item@
+          , # separator
+          b = 2
+        }
+    """).replace("@", "\r")
+    doc = tomlrt.loads(src)
+    del doc.table("t")["b"]
+    assert tomlrt.dumps(doc) == td("""
+        t = {
+          a = 1 # item@
+          , # separator
+        }
+    """).replace("@", "\r")
+
+
+def test_reverse_keeps_both_comments_when_moving_to_the_end() -> None:
+    src = td("""
+        x = [
+          2 # two
+          , # separator
+          1 # one
+        ]
+    """)
+    doc = tomlrt.loads(src)
+    doc.array("x").reverse()
+    assert tomlrt.dumps(doc) == td("""
+        x = [
+          1 # one
+          ,
+          2 # two
+          , # separator
+        ]
+    """)
+
+
+def test_sort_moves_both_comments_onto_a_packed_row() -> None:
+    src = td("""
+        t = {b = 1, a = 2 # first
+          , # second
+          # about c
+          c = 3}
+    """)
+    doc = tomlrt.loads(src)
+    doc.table("t").sort()
+    out = tomlrt.dumps(doc)
+    assert out == td("""
+        t = {a = 2 # first
+          , # second
+          b = 1
+          ,
+          # about c
+          c = 3}
+    """)
+    assert reparses(out) == doc.to_dict()
+
+
+def test_sort_moves_both_comments_to_a_comma_first_position() -> None:
+    src = td("""
+        x = [
+          2
+         , 3
+         , 1 # one
+         , # separator
+        ]
+    """)
+    doc = tomlrt.loads(src)
+    doc.array("x").sort()
+    out = tomlrt.dumps(doc)
+    assert out == td("""
+        x = [
+          1 # one
+         , # separator
+           2
+         , 3
+         ,
+        ]
+    """)
+    assert reparses(out) == doc.to_dict()
+
+
+def test_sort_keeps_existing_comma_indents_and_line_endings() -> None:
+    src = td("""
+        x = [
+          2 # a@
+         , # b
+          1 # c
+           ,@
+        ]
+    """).replace("@", "\r")
+    doc = tomlrt.loads(src)
+    array = doc.array("x")
+    array.sort()
+    assert tomlrt.dumps(doc) == td("""
+        x = [
+          1 # c@
+         ,
+          2 # a
+           , # b@
+        ]
+    """).replace("@", "\r")
+    array.sort(reverse=True)
+    assert tomlrt.dumps(doc) == src
+
+
 def test_sort_eol_replaces_destination_pre_comma_break() -> None:
     doc = tomlrt.loads("x = [2 # two\n , 1\n , 3\n]\n")
     doc.array("x").sort()

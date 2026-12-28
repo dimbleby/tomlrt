@@ -20,8 +20,8 @@ def split_line(line: str) -> tuple[str, str, str]:
     ``comment`` is the ``#``-to-end-of-line lexeme, empty when the line
     carries none; ``pre`` is whatever precedes it.
     """
-    term = line[len(line.rstrip("\r\n")) :]
-    content = line[: len(line) - len(term)]
+    content = line.rstrip("\r\n")
+    term = line[len(content) :]
     start = content.find("#")
     if start == -1:
         return content, "", term
