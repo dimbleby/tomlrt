@@ -261,6 +261,16 @@ class CommaValue(Generic[_ItemT]):
             item.render_into(out)
         out.append(f"{self._close}")
 
+    def end_single_line(self) -> None:
+        """Finish items synthesised ``", "``-separated on one line.
+
+        The last item loses its comma and, like the opening, takes the
+        bracket padding -- which an empty value goes without.
+        """
+        if self.items:
+            self.opening = self._single_line_pad
+            self.items[-1].gap = self._single_line_pad
+
     def is_multiline(self) -> bool:
         """Whether this value's own trivia contains a row break.
 
