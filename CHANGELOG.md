@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `copy.copy(doc)` and `Document(data)` no longer copy values of your own string,
+  number or date classes. `copy.deepcopy()` still does.
+
+### Fixed
+
+- `copy.deepcopy([doc, doc["a"]])` now keeps the document and its table connected.
+- Members of a `class Color(int, Enum)` or `class Color(str, Enum)` are now written
+  correctly, as values and as keys.
+
 ## [2.4.0] - 2026-23-14
 
 ### Changed

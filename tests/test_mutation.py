@@ -26,12 +26,8 @@ else:
 # A value with no TOML representation, for rejection tests.
 _OPAQUE: Any = object()
 
-
-class _UnserializableInt(int):
-    @override
-    def __str__(self) -> str:
-        msg = "conversion failed"
-        raise ValueError(msg)
+# Accepted as a TOML integer, but too long for Python to write out.
+_UNPRINTABLE_INT = 10**5000
 
 
 # ---------------------------------------------------------------------------
@@ -66,11 +62,11 @@ class _UnserializableInt(int):
 def test_failed_inline_conversion_keeps_structural_binding(
     source: str, shape: str
 ) -> None:
-    bad = _UnserializableInt(2)
+    bad = _UNPRINTABLE_INT
     value = {"scalar": bad, "array": [bad], "table": {"x": bad}}[shape]
     doc = tomlrt.loads(source)
     held = doc["target"]
-    with pytest.raises(ValueError, match="conversion failed"):
+    with pytest.raises(ValueError, match="integer string conversion"):
         doc["target"] = value
     assert doc["target"] is held
     assert tomlrt.dumps(doc) == source
@@ -78,8 +74,8 @@ def test_failed_inline_conversion_keeps_structural_binding(
 
 def test_failed_extend_does_not_make_the_receiver_a_stored_ancestor() -> None:
     target, held = Array(), Array()
-    with pytest.raises(ValueError, match="conversion failed"):
-        target.extend([held, _UnserializableInt(2)])
+    with pytest.raises(ValueError, match="integer string conversion"):
+        target.extend([held, _UNPRINTABLE_INT])
     held.append(target)
     assert held.array(0) is target
     target.append(7)

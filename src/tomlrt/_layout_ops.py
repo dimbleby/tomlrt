@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import bisect
 import contextlib
-import copy
 import itertools
 import operator
 from collections import deque
@@ -48,7 +47,6 @@ from tomlrt._trivia import (
 )
 from tomlrt._typecheck import _mapping_items
 from tomlrt._values import (
-    ArrayValue,
     EmptyAoTValue,
     InlineTableValue,
     make_keyparts,
@@ -1470,19 +1468,10 @@ def prepare_promoted_inline_entries(
 ) -> list[tuple[InlineTableEntry, Value]]:
     """Capture inline entries for section-side installation.
 
-    Scalar value nodes are immutable after construction and can be shared
-    safely. Composite values are copied so held views displaced by promotion
-    remain detached from the new section.
+    Values are copied so held views displaced by promotion remain detached
+    from the new section.
     """
-    return [
-        (
-            entry,
-            copy.deepcopy(entry.value)
-            if isinstance(entry.value, (ArrayValue, InlineTableValue))
-            else entry.value,
-        )
-        for entry in entries
-    ]
+    return [(entry, entry.value.clone()) for entry in entries]
 
 
 def populate_promoted_inline_entries(
@@ -1867,9 +1856,8 @@ def _clone_entry_slots(
         host_path = target_prefix
     cloned: list[Slot] = []
     cloned_head: StructuralHeaderSlot | None = None
-    memo: dict[int, object] = {}
     for s in src_slots:
-        c = s.__deepcopy__(memo)
+        c = s.clone()
         if dst_newline is not None:
             _rebase_slot(c, src_depth, target_prefix, host_path, dst_newline)
         if isinstance(c, StructuralHeaderSlot) and s is head:
@@ -2171,9 +2159,7 @@ def _prepare_entry(
     header = None
     header_source = previous if previous is not None else table if moving else None
     if header_source is not None and header_source._header is not None:  # noqa: SLF001
-        cloned = header_source._header.__deepcopy__({})  # noqa: SLF001
-        assert isinstance(cloned, StructuralHeaderSlot)
-        header = cloned
+        header = header_source._header.clone()  # noqa: SLF001
         if previous is None:
             _rebase_slot(
                 header,

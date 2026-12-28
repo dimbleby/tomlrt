@@ -11,6 +11,7 @@ assignment, so a single object never lives in two CST locations. Plain
 from __future__ import annotations
 
 import sys
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -26,7 +27,7 @@ else:
     from typing_extensions import override
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 # ---------------------------------------------------------------------------
 # Table.inline factory
@@ -2875,73 +2876,58 @@ def test_failed_update_restores_normal_adoption_after_partial_progress() -> None
     assert tomlrt.dumps(source) == ""
 
 
-def test_nested_update_protection_is_scoped_to_its_destination() -> None:
-    outer_doc = tomlrt.loads(
-        td("""
-        [root.source]
-        value = 1
-        [root.sibling]
-        x = 2
-        """)
-    )
-    outer = outer_doc.table("root")
-    del outer_doc["root"]
-    incoming = outer.table("source")
-    sibling = outer.table("sibling")
-    inner_doc = tomlrt.loads("[source]\ny = 3\n")
-    inner = inner_doc.table("source")
-    del inner_doc["source"]
+def test_nested_updates_all_keep_their_sources() -> None:
+    class Hook(Mapping[str, Any]):
+        """A mapping that runs ``action`` while it is being stored.
+
+        ``update`` reads its values once before it starts storing them.
+        """
+
+        def __init__(self, action: Callable[[], None]) -> None:
+            self.action = action
+            self.reads = 0
+
+        @override
+        def __getitem__(self, key: str) -> Any:
+            return {"x": 1}[key]
+
+        @override
+        def __iter__(self) -> Iterator[str]:
+            self.reads += 1
+            if self.reads == 2:
+                self.action()
+            return iter(("x",))
+
+        @override
+        def __len__(self) -> int:
+            return 1
+
+    source = tomlrt.loads("[s]\nn = 1\n")
+    held = source.pop("s")
     target = Document()
 
-    class InnerInt(int):
-        def __deepcopy__(self, _memo: dict[int, object]) -> int:
-            target["outer_sibling"] = sibling
-            return int(self)
+    def innermost() -> None:
+        target["taken"] = held
 
-    class OuterInt(int):
-        def __deepcopy__(self, _memo: dict[int, object]) -> int:
-            with pytest.raises(TypeError, match="cannot convert NoneType"):
-                target.update({"inner": inner, "bad": None})
-            target["outer_after"] = sibling
-            target["inner_released"] = inner
-            return int(self)
+    def inner() -> None:
+        target.update({"inner": Hook(innermost)})
 
-    inner["y"] = InnerInt(3)
-    incoming["value"] = OuterInt(1)
-    target.update({"copied": incoming})
-    assert target.table("outer_sibling") is not sibling
-    assert target.table("outer_after") is not sibling
-    assert target.table("inner") is not inner
-    assert target.table("inner_released") is inner
-    sibling["x"] = 20
-    incoming["value"] = 5
-    inner["y"] = 4
-    expected = td("""
-        [outer_sibling]
-        x = 2
+    target.update({"outer": Hook(inner), "last": held})
+    assert target.table("taken") is not held
+    assert target.table("last") is not held
+    held["n"] = 2
+    assert tomlrt.dumps(target) == td("""
+        inner = { x = 1 }
+        outer = { x = 1 }
 
-        [inner]
-        y = 3
+        [taken]
+        n = 1
 
-        [outer_after]
-        x = 2
-
-        [inner_released]
-        y = 4
-
-        [copied]
-        value = 1
+        [last]
+        n = 1
         """)
-    assert tomlrt.dumps(target) == expected
-    assert _reparses(expected) == target.to_dict()
-    outer_doc["remaining"] = outer
-    assert tomlrt.dumps(outer_doc) == td("""
-        [remaining.source]
-        value = 5
-        [remaining.sibling]
-        x = 20
-        """)
-    assert tomlrt.dumps(inner_doc) == ""
+    target["now"] = held
+    assert target.table("now") is held
 
 
 def test_update_copies_child_of_parent_orphaned_by_the_current_write() -> None:

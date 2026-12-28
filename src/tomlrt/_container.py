@@ -9,7 +9,6 @@ Mutations update the slot stream through `_bindings`, `_header`, and
 from __future__ import annotations
 
 import contextlib
-import copy
 import sys
 from collections.abc import Mapping
 from datetime import date, datetime, time
@@ -63,10 +62,12 @@ from tomlrt._kind import _Kind
 from tomlrt._paths import validate_path
 from tomlrt._render import render
 from tomlrt._scalar import (
+    ATOMIC_TYPES,
     CHECKED_SCALARS,
     PLAIN_SCALARS,
     SCALAR_TYPES,
     coerce_scalar,
+    deepcopy_payload,
     is_scalar,
     validate_scalar,
 )
@@ -81,7 +82,7 @@ from tomlrt._values import (
     ArrayValue,
     InlineTableEntry,
     InlineTableValue,
-    is_shareable_scalar,
+    ScalarValue,
     make_keyparts,
     retarget_value_newlines,
 )
@@ -103,7 +104,7 @@ if TYPE_CHECKING:
     from tomlrt._format import FormatOptions
     from tomlrt._layout_ops import _SourceCapture
     from tomlrt._slots import KVSlot, Slot, StructuralHeaderSlot
-    from tomlrt._values import Scalar, Value
+    from tomlrt._values import CommaItem, Scalar, Value
 
 
 _T = TypeVar("_T")
@@ -495,7 +496,7 @@ class Container(_ViewBase, dict[str, Any]):
 
     def to_dict(self) -> dict[str, Any]:
         """Return a deep copy as a plain Python dictionary."""
-        out = _to_python(self)
+        out = _to_python(self, {})
         assert isinstance(out, dict)
         return out
 
@@ -803,6 +804,25 @@ class Container(_ViewBase, dict[str, Any]):
         cloned = _copy_input(self)
         assert isinstance(cloned, Container)
         return cloned
+
+    @override
+    def _deepcopy_scalars(self, memo: dict[int, object]) -> None:
+        for key, child in list(dict.items(self)):
+            if type(child) in ATOMIC_TYPES:
+                continue
+            if isinstance(child, View):
+                child._deepcopy_scalars(memo)  # noqa: SLF001
+                continue
+            new = deepcopy_payload(child, memo)
+            dict.__setitem__(self, key, new)
+            if self._needs_layout:
+                continue
+            holder = (
+                _inline_ops.leaf_entry(self, key)
+                if self._inline
+                else self._bindings[key]
+            )
+            _replace_payload(holder, new)
 
     # ------------------------------------------------------------------
     # Inline-table dispatch
@@ -1251,7 +1271,7 @@ class Document(Container):
         * lists of mappings become ``[[array.of.tables]]`` blocks;
         * everything else is set with ordinary key-value assignment.
 
-        Input values are copied. Existing tomlrt tables and arrays retain
+        Input tables and arrays are copied. Existing tomlrt ones retain
         their form, comments, and formatting in the copy.
 
         To add a newly created table or array without copying, assign it
@@ -1371,7 +1391,7 @@ def _detached_inline_value(v: Container | Array) -> Value | None:
     has no value yet, so callers build one from its items instead.
     """
     if v._value is not None:  # noqa: SLF001
-        return copy.deepcopy(v._value)  # noqa: SLF001
+        return v._value.clone()  # noqa: SLF001
     # Arrays always own a value, so only a Table reaches here.
     if v._kind is _Kind.INLINE_DOTTED_INNER:  # noqa: SLF001
         return _inline_ops.copy_dotted_table(v)
@@ -1391,14 +1411,10 @@ def _clone_private_layout(value: Container | AoT) -> Table | AoT:
     return result
 
 
-def _copy_input(value: TomlInput, memo: dict[int, object] | None = None) -> TomlInput:
-    """Deep-copy validated input without creating layout where none exists."""
-    if is_shareable_scalar(value):
-        return value
-    if memo is None:
-        memo = {}
+def _copy_input(value: TomlInput) -> TomlInput:
+    """Copy validated input but not its scalars, creating no new layout."""
     if is_scalar(value):
-        return copy.deepcopy(value, memo)
+        return value
     if is_inline_value(value):
         cst = _detached_inline_value(value)
         if cst is not None:
@@ -1416,19 +1432,19 @@ def _copy_input(value: TomlInput, memo: dict[int, object] | None = None) -> Toml
     if isinstance(value, Container):
         table = Table.inline() if value._inline else Table.section()  # noqa: SLF001
         for key, child in _mapping_items(value):
-            dict.__setitem__(table, key, _copy_input(child, memo))
+            dict.__setitem__(table, key, _copy_input(child))
         return table
     if isinstance(value, AoT):
         aot = AoT()
         for original in value:
-            entry = _copy_input(original, memo)
+            entry = _copy_input(original)
             assert isinstance(entry, Table)
             list.append(aot, entry)
         return aot
     if isinstance(value, Mapping):
-        return {key: _copy_input(child, memo) for key, child in _mapping_items(value)}
+        return {key: _copy_input(child) for key, child in _mapping_items(value)}
     assert isinstance(value, list), "validated compound input expected"
-    return [_copy_input(child, memo) for child in value]
+    return [_copy_input(child) for child in value]
 
 
 def _independent_of(value: TomlInput, site: View) -> TomlInput:
@@ -1461,21 +1477,22 @@ def _holds(value: TomlInput, site: View) -> bool:
     return False
 
 
-def _to_python(v: object) -> object:
+def _to_python(v: object, memo: dict[int, object]) -> object:
     """Export independent plain data from views and unmaterialized payloads."""
-    return _to_python_value(v, {})
-
-
-def _to_python_value(v: object, memo: dict[int, object]) -> object:
-    """Walk an export unit without recursing or copying for atomic values."""
     if isinstance(v, (dict, Mapping)):
         return {
-            key: value if is_shareable_scalar(value) else _to_python_value(value, memo)
+            key: value if type(value) in ATOMIC_TYPES else _to_python(value, memo)
             for key, value in _mapping_items(v)
         }
     if isinstance(v, list):
-        return [x if is_shareable_scalar(x) else _to_python_value(x, memo) for x in v]
-    return copy.deepcopy(v, memo) if is_scalar(v) else v
+        return [x if type(x) in ATOMIC_TYPES else _to_python(x, memo) for x in v]
+    return deepcopy_payload(v, memo) if is_scalar(v) else v
+
+
+def _replace_payload(holder: KVSlot | CommaItem, payload: Scalar) -> None:
+    """Give ``holder`` its own scalar node, spelled as before."""
+    assert isinstance(holder.value, ScalarValue)
+    holder.value = ScalarValue(holder.value.lexeme, payload)
 
 
 def _is_section(v: object) -> TypeGuard[Container]:
@@ -1623,6 +1640,9 @@ def _validate_input(
     represent are named in the terminal branch rather than tested for up
     front, so the accepting paths never pay for them.
 
+    A view that owns slots or an inline value was validated when it was
+    built, so only a factory's contents are walked.
+
     The scalar arms are spelled out rather than delegated to
     `is_scalar` + `validate_scalar`: splitting the ladder where
     behaviour actually differs classifies and checks in one pass.
@@ -1636,21 +1656,26 @@ def _validate_input(
         if inline_only:
             msg = f"cannot store an array-of-tables inside an inline {inline_kind}"
             raise TOMLError(msg)
+        if v._layout_root is not None:  # noqa: SLF001
+            return
         for entry in v:
             mapping = _require_mapping(entry, label="AoT entry")
             _validate_mapping_items(mapping, inline_only=False)
         return
     # Before the mapping arms: a list is never a mapping, and asking a
     # concrete type is far cheaper than asking the `Mapping` ABC.
+    if isinstance(v, Array):
+        return
     if isinstance(v, list):
         for child in v:
             _validate_input(child, inline_only=True, inline_kind="array")
         return
-    if _is_section(v):
-        if inline_only:
+    if isinstance(v, Container):
+        if inline_only and not v._inline:  # noqa: SLF001
             msg = "cannot store a section-style table inside an inline-style table"
             raise TOMLError(msg)
-        _validate_mapping_items(v, inline_only=False)
+        if v._needs_layout:  # noqa: SLF001
+            _validate_mapping_items(v, inline_only=v._inline)  # noqa: SLF001
         return
     if isinstance(v, Mapping):
         _validate_mapping_items(v, inline_only=True)
@@ -1704,8 +1729,8 @@ def _synth_value(
 ) -> tuple[Value, DecodedValue]:
     """Synthesise validated input at a binding in the captured destination document.
 
-    Retain ``layout_root`` across child conversions: user scalar and copy hooks
-    can reattach the host while an unpublished subtree is being built.
+    Retain ``layout_root`` across child conversions: user mapping and time
+    zone hooks can reattach the host while an unpublished subtree is being built.
     """
     if is_scalar(v):
         return coerce_scalar(v), v

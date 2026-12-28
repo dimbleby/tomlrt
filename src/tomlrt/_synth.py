@@ -37,7 +37,6 @@ from tomlrt._container import (
     _is_section,
     _reorder_dict_storage,
     _unrepresentable_message,
-    _validate_input,
 )
 from tomlrt._errors import TOMLError
 from tomlrt._kind import _Kind
@@ -64,7 +63,6 @@ from tomlrt._values import (
     EmptyAoTValue,
     InlineTableEntry,
     InlineTableValue,
-    is_shareable_scalar,
     make_keyparts,
     retarget_value_newlines,
 )
@@ -237,7 +235,6 @@ class _Plan:
 def _plan(
     mapping: Mapping[_KeyT, object],
     nl: str,
-    scalar_memo: dict[int, object] | None,
     path: tuple[str, ...],
 ) -> _Plan:
     """Check and classify ``mapping``, keeping its own order.
@@ -255,7 +252,7 @@ def _plan(
         if isinstance(raw, list):
             entries = _aot_entries(raw)
             if entries is None:
-                value = _inline_value(raw, nl, scalar_memo, key=key)
+                value = _inline_value(raw, nl, key=key)
             elif not entries:
                 value = EmptyAoTValue()
             elif (regions := _graft_regions(raw)) is not None:
@@ -267,7 +264,7 @@ def _plan(
                 entry_plans: list[_Plan | Container] = [
                     entry
                     if _is_section(entry) and entry._layout_root is not None  # noqa: SLF001
-                    else _plan(entry, nl, scalar_memo, entry_path)
+                    else _plan(entry, nl, entry_path)
                     for entry in entries
                 ]
                 plan.any_grafts |= any(
@@ -282,12 +279,12 @@ def _plan(
                 plan.add_graft(key, raw, regions)
             else:
                 assert isinstance(raw, Mapping)
-                child = _plan(raw, nl, scalar_memo, (*path, key))
+                child = _plan(raw, nl, (*path, key))
                 plan.any_grafts |= child.any_grafts
                 plan.structural.append(child)
             continue
         else:
-            value = _inline_value(raw, nl, scalar_memo, key=key)
+            value = _inline_value(raw, nl, key=key)
         plan.add_value(KVSlot("", nl, path, (), (), (key,), " ", " ", value))
     return plan
 
@@ -295,7 +292,6 @@ def _plan(
 def _inline_value(
     v: object,
     nl: str,
-    scalar_memo: dict[int, object] | None,
     *,
     key: str | None = None,
 ) -> Value:
@@ -304,19 +300,9 @@ def _inline_value(
     Mirrors the spacing `_fill_inline_array` and `_populate_inline_table`
     give a synthesised value: items separated by ``", "``, brackets
     padded only when there is something between them.
-
-    Construction supplies ``scalar_memo`` to isolate user payloads while
-    retaining scalar aliases. Serialization supplies ``None``: rendering
-    plain data must not invoke its scalar deepcopy hooks. Views already
-    clone their own CST once per occurrence, independently of this memo.
     """
-    if is_shareable_scalar(v):
-        return coerce_scalar(v)
     if is_scalar(v):
-        value = coerce_scalar(v)
-        if scalar_memo is not None:
-            value._copy_payloads(scalar_memo)  # noqa: SLF001
-        return value
+        return coerce_scalar(v)
     if isinstance(v, AoT):
         msg = "cannot store an array-of-tables inside an inline table"
         raise TOMLError(msg)
@@ -328,7 +314,6 @@ def _inline_value(
         # An `Array` or inline `Table` already holds the value it wants
         # written, including any shape it was given or parsed with; copy
         # that rather than rebuild it from the items alone.
-        _validate_input(v, inline_only=True, key=key)
         retarget_value_newlines(own, nl)
         return own
     if isinstance(v, list):
@@ -337,7 +322,7 @@ def _inline_value(
         for i, sub in enumerate(v):
             array.items.append(
                 ArrayItem(
-                    _inline_value(sub, nl, scalar_memo),
+                    _inline_value(sub, nl),
                     ", " if i != last else "",
                 )
             )
@@ -350,7 +335,7 @@ def _inline_value(
             key_path = (child_key,)
             entries.append(
                 InlineTableEntry(
-                    _inline_value(sub, nl, scalar_memo, key=child_key),
+                    _inline_value(sub, nl, key=child_key),
                     make_keyparts(key_path),
                     (),
                     key_path,
@@ -476,14 +461,13 @@ def _reorder(container: Container, plan: _Plan) -> None:
 def _slot_run(
     data: Mapping[str, object],
     nl: str,
-    scalar_memo: dict[int, object] | None = None,
 ) -> tuple[_Plan, list[Slot]]:
     """Validate ``data`` and emit its layout as an ordered list of slots.
 
     Callers can link the slots into a document or render them directly.
     """
     _require_mapping(data, label="Document data argument")
-    plan = _plan(data, nl, scalar_memo, ())
+    plan = _plan(data, nl, ())
     slots: list[Slot] = []
     _emit(plan, slots, nl, header=False)
     if plan.any_grafts:
@@ -498,7 +482,7 @@ def _slot_run(
 def populate(doc: Document, data: Mapping[str, object]) -> None:
     """Populate ``doc`` from ``data``."""
     nl = doc._newline  # noqa: SLF001
-    plan, slots = _slot_run(data, nl, {})
+    plan, slots = _slot_run(data, nl)
     stitch_run(None, slots, None)
     _assemble_document(
         doc,

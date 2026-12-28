@@ -12,7 +12,6 @@ trailing-comma policy — are delegated to :mod:`tomlrt._comma_ops`.
 
 from __future__ import annotations
 
-import copy
 from typing import TYPE_CHECKING
 
 from tomlrt._comma_ops import (
@@ -85,7 +84,7 @@ def copy_dotted_table(table: Container) -> InlineTableValue:
         item = source.items[i]
         entries.append(
             InlineTableEntry(
-                item.value,
+                item.value.clone(),
                 item.key_parts[depth:],
                 item.key_seps[depth:],
                 item.key_path[depth:],
@@ -106,10 +105,6 @@ def copy_dotted_table(table: Container) -> InlineTableValue:
             indent=_value_indent(source),
             host=None,
         )
-    # Payload copy hooks may change the source, invalidating the indices.
-    memo: dict[int, object] = {}
-    for entry in entries:
-        entry.value = copy.deepcopy(entry.value, memo)
     return value
 
 
@@ -136,6 +131,12 @@ def append_entry(t: Container, key: str, new_value: Value) -> None:
     )
     splice_in(iv, new_entry, separator(iv), root._doc_newline)  # noqa: SLF001
     iv.record_entry(new_entry)
+
+
+def leaf_entry(t: Container, key: str) -> InlineTableEntry:
+    """The entry that spells ``key``, which must not be a dotted prefix."""
+    _, iv, prefix = _inline_location(t)
+    return iv._key_index[*prefix, key]  # noqa: SLF001
 
 
 def overwrite_entry(t: Container, key: str, new_value: Value) -> None:

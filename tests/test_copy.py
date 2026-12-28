@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from copy import copy, deepcopy
-from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -12,11 +12,6 @@ import pytest
 import tomlrt
 from _helpers import reparses, td
 from tomlrt import AoT, Array, Document, Table
-from tomlrt._values import (
-    ArrayItem,
-    ArrayValue,
-    ScalarValue,
-)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -109,280 +104,6 @@ def test_cloned_scalars_remain_independent_under_mutation(
         inline = { value = SCALAR }
         """).replace("SCALAR", rendered)
     assert reparses(tomlrt.dumps(target)) == target.to_dict()
-
-
-class _MutableOffset(tzinfo):
-    def __init__(self) -> None:
-        self.hours = 0
-
-    @override
-    def utcoffset(self, _dt: datetime | None) -> timedelta:
-        return timedelta(hours=self.hours)
-
-    @override
-    def dst(self, _dt: datetime | None) -> timedelta:
-        return timedelta(0)
-
-    @override
-    def tzname(self, _dt: datetime | None) -> str:
-        return f"offset-{self.hours}"
-
-
-def test_cloned_datetime_payloads_are_independent() -> None:
-    zone = _MutableOffset()
-    value = datetime(2020, 1, 1, tzinfo=zone)
-    source = Document()
-    source["source"] = Table.section(
-        {
-            "direct": value,
-            "array": [value, value],
-            "inline": Table.inline({"value": value}),
-        }
-    )
-    target = Document()
-    target["copy"] = source.table("source")
-    zone.hours = 2
-    copied = target.table("copy")["direct"]
-    assert isinstance(copied, datetime)
-    assert copied.tzname() == "offset-0"
-    array = target.table("copy").array("array")
-    assert array[0] is array[1]
-    expected = td("""
-        [copy]
-        direct = 2020-01-01T00:00:00+00:00
-        array = [2020-01-01T00:00:00+00:00, 2020-01-01T00:00:00+00:00]
-        inline = { value = 2020-01-01T00:00:00+00:00 }
-        """)
-    assert tomlrt.dumps(target) == expected
-    assert reparses(expected) == target.to_dict()
-
-
-class _MutableInt(int):
-    def __init__(self, _value: int) -> None:
-        self.labels = ["original"]
-
-
-class _MutableFloat(float):
-    def __init__(self, _value: float) -> None:
-        self.labels = ["original"]
-
-
-class _MutableStr(str):
-    __slots__ = ("labels",)
-
-    def __init__(self, _value: str) -> None:
-        self.labels = ["original"]
-
-
-class _MutableDelta(timedelta):
-    __slots__ = ("labels",)
-
-    def __init__(self, *_args: object, **_kwargs: object) -> None:
-        self.labels = ["original"]
-
-
-def test_cloned_timezone_payload_subclasses_are_independent() -> None:
-    """An exact ``timezone`` is only as immutable as what it was built from.
-
-    It retains the offset and name objects it was handed, so either one
-    being a subclass with state of its own reaches mutable data through
-    an otherwise shareable instance.
-    """
-    offset = _MutableDelta(hours=2)
-    name = _MutableStr("plus-two")
-    source = Document()
-    source["source"] = Table.section(
-        {
-            "offset": datetime(2020, 1, 1, tzinfo=timezone(offset)),
-            "named": datetime(2020, 1, 1, tzinfo=timezone(timedelta(hours=2), name)),
-        }
-    )
-    target = Document()
-    target["copy"] = source.table("source")
-    offset.labels.append("changed")
-    name.labels.append("changed")
-    copied_offset = target.table("copy")["offset"]
-    copied_named = target.table("copy")["named"]
-    assert isinstance(copied_offset, datetime)
-    assert isinstance(copied_named, datetime)
-    carried_offset = copied_offset.utcoffset()
-    carried_name = copied_named.tzname()
-    assert isinstance(carried_offset, _MutableDelta)
-    assert isinstance(carried_name, _MutableStr)
-    assert carried_offset.labels == ["original"]
-    assert carried_name.labels == ["original"]
-    expected = td("""
-        [copy]
-        offset = 2020-01-01T00:00:00+02:00
-        named = 2020-01-01T00:00:00+02:00
-        """)
-    assert tomlrt.dumps(target) == expected
-    assert reparses(expected) == target.to_dict()
-
-
-class _CopyAwareInt(_MutableInt):
-    def __init__(self, value: int) -> None:
-        super().__init__(value)
-        self.owners: list[ArrayValue] = []
-
-    def __deepcopy__(self, memo: dict[int, object]) -> Self:
-        new = type(self)(self)
-        memo[id(self)] = new
-        new.labels = ["custom copy"]
-        new.owners = deepcopy(self.owners, memo)
-        return new
-
-
-def test_comma_node_deepcopy_preserves_memo_aliases_and_payload_hooks() -> None:
-    payload = _CopyAwareInt(42)
-    scalar = ScalarValue("0x2A", payload)
-    item = ArrayItem(scalar, ", ")
-    node = ArrayValue([item, item])
-    sibling = ArrayValue(node.items)
-    payload.owners = [node, sibling]
-    memo: dict[int, object] = {}
-
-    cloned = deepcopy(node, memo)
-    cloned_sibling = deepcopy(sibling, memo)
-    assert cloned.items is cloned_sibling.items
-    assert cloned.items is not node.items
-    assert cloned.items[0] is cloned.items[1]
-    assert cloned.items[0] is not item
-    cloned_scalar = cloned.items[0].value
-    assert isinstance(cloned_scalar, ScalarValue)
-    cloned_payload = cloned_scalar.value
-    assert isinstance(cloned_payload, _CopyAwareInt)
-    assert cloned_payload is not payload
-    assert cloned_payload.labels == ["custom copy"]
-    assert cloned_payload.owners[0] is cloned
-    assert cloned_payload.owners[1] is cloned_sibling
-    assert deepcopy(node, memo) is cloned
-    assert cloned.render() == "[0x2A, 0x2A, ]"
-    assert cloned_sibling.render() == node.render() == cloned.render()
-
-
-def test_comma_node_deepcopy_honors_preset_scalar_memo() -> None:
-    scalar = ScalarValue("0x2A", 42)
-    item = ArrayItem(scalar)
-    node = ArrayValue([item])
-    replacement = ScalarValue("7", 7)
-    cloned = deepcopy(node, {id(scalar): replacement})
-
-    assert cloned.items[0].value is replacement
-    assert cloned.render() == "[7]"
-    assert node.render() == "[0x2A]"
-
-
-class _IntLikeType(type):
-    @override
-    def __eq__(cls, other: object) -> bool:
-        return other is int or super().__eq__(other)
-
-    __hash__ = type.__hash__
-
-
-class _IntLikeInt(_MutableInt, metaclass=_IntLikeType):
-    pass
-
-
-@pytest.mark.parametrize(
-    ("factory", "rendered"),
-    [
-        (lambda: _MutableInt(1), "1"),
-        (lambda: _IntLikeInt(1), "1"),
-        (lambda: _MutableFloat(1.25), "1.25"),
-        (lambda: _MutableStr("value"), '"value"'),
-    ],
-    ids=["int", "int-like-type", "float", "str"],
-)
-def test_cloned_scalar_subclass_payloads_are_independent(
-    factory: Callable[[], _MutableInt | _MutableFloat | _MutableStr], rendered: str
-) -> None:
-    value = factory()
-    source = Document()
-    source["source"] = Table.section(
-        {
-            "direct": value,
-            "array": [value],
-            "inline": Table.inline({"value": value}),
-        }
-    )
-    target = Document()
-    target["copy"] = source.table("source")
-    value.labels.append("changed")
-    copied = target.table("copy")
-    for item in (
-        copied["direct"],
-        copied.array("array")[0],
-        copied.table("inline")["value"],
-    ):
-        assert isinstance(item, (_MutableInt, _MutableFloat, _MutableStr))
-        assert item.labels == ["original"]
-    expected = td("""
-        [copy]
-        direct = SCALAR
-        array = [SCALAR]
-        inline = { value = SCALAR }
-        """).replace("SCALAR", rendered)
-    assert tomlrt.dumps(target) == expected
-    assert reparses(expected) == target.to_dict()
-
-
-class _MutableLexeme(str):
-    __slots__ = ("rendered",)
-
-    rendered: str
-
-    def __new__(cls, value: str) -> Self:
-        lexeme = super().__new__(cls, value)
-        lexeme.rendered = value
-        return lexeme
-
-    @override
-    def __format__(self, _format_spec: str) -> str:
-        return self.rendered
-
-
-class _RenderedInt(int):
-    def __init__(self, value: int) -> None:
-        self.lexeme = _MutableLexeme(str(value))
-
-    @override
-    def __str__(self) -> str:
-        return self.lexeme
-
-
-def test_cloned_scalar_lexemes_are_independent() -> None:
-    value = _RenderedInt(1)
-    source = Document()
-    source["source"] = Table.section(
-        {
-            "direct": value,
-            "array": [value],
-            "inline": Table.inline({"value": value}),
-        }
-    )
-    target = Document()
-    target["copy"] = source.table("source")
-    value.lexeme.rendered = "9"
-    assert tomlrt.dumps(source) == td("""
-        [source]
-        direct = 9
-        array = [9]
-        inline = { value = 9 }
-        """)
-    expected = td("""
-        [copy]
-        direct = 1
-        array = [1]
-        inline = { value = 1 }
-        """)
-    assert tomlrt.dumps(target) == expected
-    assert reparses(expected) == target.to_dict()
-    copied = target.table("copy")["direct"]
-    assert isinstance(copied, _RenderedInt)
-    assert copied.lexeme is not value.lexeme
-    assert copied.lexeme.rendered == "1"
 
 
 def test_plain_export_copies_raw_nested_containers_and_views() -> None:
@@ -672,131 +393,6 @@ def test_document_copy_preserves_root_mapping_order() -> None:
     assert tomlrt.dumps(copied) == expected
 
 
-def test_factory_deepcopy_isolates_mutable_scalar_payloads() -> None:
-    zone = _MutableOffset()
-    value = datetime(2020, 1, 1, tzinfo=zone)
-    source = Table.section({"values": [value, value], "count": _MutableInt(2)})
-    cloned = deepcopy(source)
-    zone.hours = 3
-    count = source["count"]
-    assert isinstance(count, _MutableInt)
-    count.labels.append("changed")
-    copied_count = cloned["count"]
-    assert isinstance(copied_count, _MutableInt)
-    assert copied_count.labels == ["original"]
-    doc = Document()
-    doc["copy"] = cloned
-    values = doc.table("copy").array("values")
-    assert values[0] is values[1]
-    expected = td("""
-        [copy]
-        values = [2020-01-01T00:00:00+00:00, 2020-01-01T00:00:00+00:00]
-        count = 2
-        """)
-    assert tomlrt.dumps(doc) == expected
-    assert reparses(expected) == doc.to_dict()
-
-
-def test_document_construction_isolates_mutable_scalar_payloads() -> None:
-    zone = _MutableOffset()
-    value = datetime(2020, 1, 1, tzinfo=zone)
-    count = _MutableInt(2)
-    doc = Document({"values": [value, value], "count": count})
-    zone.hours = 3
-    count.labels.append("changed")
-    copied_count = doc["count"]
-    assert isinstance(copied_count, _MutableInt)
-    assert copied_count.labels == ["original"]
-    values = doc.array("values")
-    assert values[0] is values[1]
-    expected = td("""
-        values = [2020-01-01T00:00:00+00:00, 2020-01-01T00:00:00+00:00]
-        count = 2
-        """)
-    assert tomlrt.dumps(doc) == expected
-    assert reparses(expected) == doc.to_dict()
-
-
-def test_document_construction_copies_externally_shared_scalar_text() -> None:
-    lexeme = _MutableLexeme("2")
-
-    class SharedTextInt(int):
-        @override
-        def __str__(self) -> str:
-            return lexeme
-
-    value = SharedTextInt(2)
-    doc = Document({"value": value})
-    lexeme.rendered = "9"
-    assert tomlrt.dumps(doc) == "value = 2\n"
-    assert tomlrt.dumps({"value": value}) == "value = 9\n"
-
-
-def test_constructed_scalar_keeps_its_own_text_binding() -> None:
-    original = _RenderedInt(2)
-    doc = Document({"value": original})
-    stored = doc["value"]
-    assert isinstance(stored, _RenderedInt)
-    stored.lexeme.rendered = "0x2"
-    assert tomlrt.dumps(doc) == "value = 0x2\n"
-    assert reparses(tomlrt.dumps(doc)) == doc.to_dict()
-    assert tomlrt.dumps({"value": original}) == "value = 2\n"
-
-
-def test_whole_document_copy_keeps_independent_scalar_subclasses() -> None:
-    value = _MutableInt(2)
-    source = Document()
-    source["value"] = value
-    copied = copy(source)
-    constructed = Document(source)
-    value.labels.append("changed")
-    copied_value = copied["value"]
-    constructed_value = constructed["value"]
-    assert isinstance(copied_value, _MutableInt)
-    assert isinstance(constructed_value, _MutableInt)
-    assert copied_value.labels == constructed_value.labels == ["original"]
-    assert copied_value is not constructed_value
-    assert tomlrt.dumps(source) == "value = 2\n"
-    assert tomlrt.dumps(copied) == "value = 2\n"
-    assert tomlrt.dumps(constructed) == "value = 2\n"
-
-
-def test_exports_isolate_mutable_scalar_payloads() -> None:
-    zone = _MutableOffset()
-    value = datetime(2020, 1, 1, tzinfo=zone)
-    count = _MutableInt(2)
-    doc = Document()
-    doc["values"] = Array([value, value])
-    doc["count"] = count
-    exported = doc.to_dict()
-    exported_list = doc.array("values").to_list()
-    zone.hours = 3
-    count.labels.append("changed")
-    assert exported["values"][0] is exported["values"][1]
-    assert exported_list[0] is exported_list[1]
-    assert exported["values"][0].utcoffset() == timedelta(0)
-    assert exported_list[0].utcoffset() == timedelta(0)
-    assert exported["count"].labels == ["original"]
-    expected = td("""
-        values = [2020-01-01T00:00:00+00:00, 2020-01-01T00:00:00+00:00]
-        count = 2
-        """)
-    assert tomlrt.dumps(doc) == expected
-    assert tomlrt.dumps(exported) == expected
-    assert tomlrt.dumps({"values": exported_list}) == td("""
-        values = [2020-01-01T00:00:00+00:00, 2020-01-01T00:00:00+00:00]
-        """)
-
-
-def test_serializing_mapping_does_not_copy_scalar_payloads() -> None:
-    class NonCopyableInt(int):
-        def __deepcopy__(self, _memo: dict[int, object]) -> Self:
-            msg = "serialization must not copy"
-            raise AssertionError(msg)
-
-    assert tomlrt.dumps({"value": NonCopyableInt(2)}) == "value = 2\n"
-
-
 def test_deepcopy_table_subview_supports_nested_mutation() -> None:
 
     src = td("""
@@ -1018,44 +614,238 @@ def test_typed_container_assign_now_clones_from_other_doc() -> None:
     assert dst["a"]["x"] == 1
 
 
-def test_copy_callback_copies_an_owned_sibling_into_another_document() -> None:
-    other = Document()
+class _Zone(tzinfo):
+    """A time zone that can change after a date-time has used it."""
 
-    class MovingInt(int):
+    def __init__(self) -> None:
+        self.hours = 0
+
+    @override
+    def utcoffset(self, _dt: datetime | None) -> timedelta:
+        return timedelta(hours=self.hours)
+
+    @override
+    def dst(self, _dt: datetime | None) -> timedelta:
+        return timedelta(0)
+
+    @override
+    def tzname(self, _dt: datetime | None) -> str:
+        return f"offset-{self.hours}"
+
+
+class _Labelled(int):
+    def __init__(self, _value: int) -> None:
+        self.labels = ["original"]
+
+
+_LABELLED_TOML = td("""
+    [s]
+    n = 0x2
+    xs = [2, [2]] # keep
+    t = { a.n = 2, b = [{ n = 2 }] }
+    at = 2020-01-01T00:00:00+00:00
+
+    [[s.rows]]
+    n = 2
+    """)
+
+
+def _labelled_document(n: _Labelled, at: datetime) -> Document:
+    doc = tomlrt.loads(_LABELLED_TOML)
+    s = doc.table("s")
+    s["n"] = s.array("xs")[0] = s.array("xs").array(1)[0] = n
+    s.table("t.a")["n"] = s.table("t").array("b").table(0)["n"] = n
+    s.aot("rows")[0]["n"] = n
+    s["at"] = at
+    return doc
+
+
+def _labelled_values(s: Any) -> list[_Labelled]:
+    return [
+        s["n"],
+        s["xs"][0],
+        s["xs"][1][0],
+        s["t"]["a"]["n"],
+        s["t"]["b"][0]["n"],
+        s["rows"][0]["n"],
+    ]
+
+
+@pytest.mark.parametrize(
+    "copier",
+    [
+        lambda doc: deepcopy(doc)["s"],
+        lambda doc: deepcopy(doc["s"]),
+        lambda doc: doc.to_dict()["s"],
+        lambda doc: doc["s"].to_dict(),
+    ],
+    ids=["document", "table", "exported-document", "exported-table"],
+)
+def test_deep_copies_have_their_own_mutable_scalars(
+    copier: Callable[[Document], Any],
+) -> None:
+    n, zone = _Labelled(2), _Zone()
+    doc = _labelled_document(n, datetime(2020, 1, 1, tzinfo=zone))
+    copied = copier(doc)
+    n.labels.append("changed")
+    zone.hours = 3
+
+    values = _labelled_values(copied)
+    assert all(type(value) is _Labelled for value in values)
+    assert values[0].labels == ["original"]
+    assert all(value is values[0] for value in values)
+    assert copied["at"].tzname() == "offset-0"
+    assert all(value is n for value in _labelled_values(doc["s"]))
+
+    # A copy of the copy takes the scalars it shows, not the original's.
+    again = Document({"s": copied})
+    assert all(value is values[0] for value in _labelled_values(again["s"]))
+    expected = _LABELLED_TOML.replace("0x2", "2")
+    assert tomlrt.dumps(doc) == expected
+    if isinstance(copied, Table):
+        assert tomlrt.dumps(again) == expected
+
+
+def test_deepcopy_of_a_factory_has_its_own_mutable_scalars() -> None:
+    n = _Labelled(2)
+    array = Array([n])
+    source = Table.section({"n": n, "raw": {"n": [n]}, "xs": array})
+    copied = deepcopy(source)
+    n.labels.append("changed")
+    values = [copied["n"], copied["raw"]["n"][0], copied.array("xs")[0]]
+    assert values[0].labels == ["original"]
+    assert all(value is values[0] for value in values)
+    assert source["n"] is array[0] is n
+
+
+def test_deepcopy_shares_scalars_with_the_rest_of_the_copied_structure() -> None:
+    n = _Labelled(2)
+    doc = Document({"n": n})
+    copied = deepcopy({"doc": doc, "n": n})
+    copied_doc, copied_n = copied["doc"], copied["n"]
+    assert isinstance(copied_doc, Document)
+    assert copied_doc["n"] is copied_n
+    assert copied_n is not n
+
+
+def test_only_deep_copies_separate_a_mutable_scalar() -> None:
+    n = _Labelled(2)
+    source = Document({"s": {"n": n, "xs": [n]}})
+    assigned = Document()
+    assigned["s"] = source["s"]
+    n.labels.append("changed")
+    for doc in (source, assigned, copy(source), Document(source)):
+        s = doc.table("s")
+        assert s["n"] is s.array("xs")[0] is n
+    assert deepcopy(source).table("s")["n"] is not n
+
+
+def test_assignment_and_dumping_do_not_copy_scalars() -> None:
+    class Uncopyable(int):
         def __deepcopy__(self, _memo: dict[int, object]) -> int:
-            other["moved"] = sibling
-            return int(self)
+            raise AssertionError
 
-    source = tomlrt.loads(
-        td("""
-        [parent.a]
-        value = 1
-        [parent.b]
-        x = 2
+    n = Uncopyable(2)
+    doc = Document({"a": {"n": n}})
+    doc["b"] = doc["a"]
+    assert doc["b"]["n"] is copy(doc)["a"]["n"] is n
+    assert tomlrt.dumps(doc) == td("""
+        [a]
+        n = 2
+
+        [b]
+        n = 2
         """)
-    )
-    source.table("parent.a")["value"] = MovingInt(1)
-    held = source.table("parent")
-    del source["parent"]
-    sibling = held.table("b")
-    copied = copy(held.table("a"))
-    assert other.table("moved") is not sibling
-    sibling["x"] = 3
-    held.table("a")["value"] = 2
-    target = Document()
-    target["copy"] = copied
-    source["remaining"] = held
-    assert tomlrt.dumps(other) == td("""
-        [moved]
-        x = 2
-        """)
-    assert tomlrt.dumps(target) == td("""
+
+
+def test_factory_deepcopy_isolates_mutable_scalar_payloads() -> None:
+    zone = _Zone()
+    value = datetime(2020, 1, 1, tzinfo=zone)
+    source = Table.section({"values": [value, value], "count": _Labelled(2)})
+    cloned = deepcopy(source)
+    zone.hours = 3
+    count = source["count"]
+    assert isinstance(count, _Labelled)
+    count.labels.append("changed")
+    copied_count = cloned["count"]
+    assert isinstance(copied_count, _Labelled)
+    assert copied_count.labels == ["original"]
+    doc = Document()
+    doc["copy"] = cloned
+    values = doc.table("copy").array("values")
+    assert values[0] is values[1]
+    expected = td("""
         [copy]
-        value = 1
+        values = [2020-01-01T00:00:00+00:00, 2020-01-01T00:00:00+00:00]
+        count = 2
         """)
-    assert tomlrt.dumps(source) == td("""
-        [remaining.a]
-        value = 2
-        [remaining.b]
-        x = 3
+    assert tomlrt.dumps(doc) == expected
+    assert reparses(expected) == doc.to_dict()
+
+
+def test_exports_isolate_mutable_scalar_payloads() -> None:
+    zone = _Zone()
+    value = datetime(2020, 1, 1, tzinfo=zone)
+    count = _Labelled(2)
+    doc = Document()
+    doc["values"] = Array([value, value])
+    doc["count"] = count
+    exported = doc.to_dict()
+    exported_list = doc.array("values").to_list()
+    zone.hours = 3
+    count.labels.append("changed")
+    assert exported["values"][0] is exported["values"][1]
+    assert exported_list[0] is exported_list[1]
+    assert exported["values"][0].utcoffset() == timedelta(0)
+    assert exported_list[0].utcoffset() == timedelta(0)
+    assert exported["count"].labels == ["original"]
+    expected = td("""
+        values = [2020-01-01T00:00:00+00:00, 2020-01-01T00:00:00+00:00]
+        count = 2
         """)
+    assert tomlrt.dumps(doc) == expected
+    assert tomlrt.dumps(exported) == expected
+    assert tomlrt.dumps({"values": exported_list}) == td("""
+        values = [2020-01-01T00:00:00+00:00, 2020-01-01T00:00:00+00:00]
+        """)
+
+
+def test_serializing_mapping_does_not_copy_scalar_payloads() -> None:
+    class NonCopyableInt(int):
+        def __deepcopy__(self, _memo: dict[int, object]) -> Self:
+            msg = "serialization must not copy"
+            raise AssertionError(msg)
+
+    assert tomlrt.dumps({"value": NonCopyableInt(2)}) == "value = 2\n"
+
+
+def test_deepcopy_keeps_a_document_connected_to_its_views() -> None:
+    doc = tomlrt.loads("a.x = 1\n[s]\nxs = [{ n = 1 }]\n[[rows]]\nn = 1\n")
+    # Leave the keys in a different order from the file.
+    doc["a"] = doc.pop("a")
+    s = doc.table("s")
+    views = [s, s.array("xs"), s.array("xs")[0], doc["rows"], doc["rows"][0], doc["a"]]
+    whole: list[Any] = [doc, *views]
+    copied, *held = deepcopy(whole)
+    s2 = copied["s"]
+    expected = [s2, s2["xs"], s2["xs"][0], copied["rows"], copied["rows"][0]]
+    expected.append(copied["a"])
+    assert all(x is y for x, y in zip(held, expected, strict=True))
+    assert not any(x is y for x, y in zip(held, views, strict=True))
+
+
+def test_deepcopy_follows_a_scalar_back_to_the_views_that_hold_it() -> None:
+    class Linked(int):
+        owners: list[object]
+
+    n = Linked(1)
+    doc = tomlrt.loads("[s]\nxs = [0]\n")
+    s, xs = doc.table("s"), doc.table("s").array("xs")
+    xs[0] = n
+    n.owners = [doc, s, xs]
+    copied = deepcopy(doc)
+    s2 = copied.table("s")
+    owners = s2.array("xs")[0].owners
+    assert owners[0] is copied
+    assert owners[1] is s2
+    assert owners[2] is s2.array("xs")
