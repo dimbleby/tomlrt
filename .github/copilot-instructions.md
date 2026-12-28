@@ -237,11 +237,10 @@ them. Read roughly in this order:
   `key = []` placeholder or parent promotion. First entries use the same
   local, scope-safe child anchor as section children; only genuinely empty
   AoTs materialise a placeholder.
-  Copied and adopted AoT entries share body-before-descendant ordering,
-  prepared before their destination splice.
-  Positional AoT insertion and resizing slices share entry publication at
-  the destination index, without a whole-array reorder. Foreign sections
-  and surviving entry spacing stay put.
+  `_install_entry` is the one way in for an AoT entry, whether it is moved,
+  copied or built, appended, inserted or replacing another. Slice assignment
+  detaches every departing entry first, leaving a vacant header in each
+  place, so that entries can be reordered without copying them.
   Inline replacements prepare their value before entering the replacement
   context, so conversion precedes deletion.
   Removal separates physical slot discovery (`owned_slots`) from logical
@@ -395,12 +394,15 @@ wrong.
   first (`_independent_of`), so that view is never taken out of the value.
   Factory materialization keeps pending inputs outside the rooted
   view's storage.
-  Source protection can therefore capture a materialized subtree's root once;
-  plain wrappers and rootless factories are still walked for borrowed views.
   Detached whole AoTs move through the same header-bearing block installer
   as sections, retaining entry hosts without creating intermediate private
   documents. An individually popped entry becomes a standalone section:
   only its own `[[header]]` changes to `[header]`.
+- **An edit reads its inputs as it goes.** That is safe because it disturbs
+  only the tables that contain the edit site: others may be detached, but
+  whole. `_snapshot` copies the former before a structural edit begins.
+  A detached root is free to move (`_can_adopt`) until it is first stored;
+  after that it has an owner, so a second occurrence is copied.
 - **A comma-value gap has one owner**: the item before it, or `opening` at
   the head. Everything up to its first newline, and any comma alone on a
   later row, goes with the item on its left; comment lines go with the item

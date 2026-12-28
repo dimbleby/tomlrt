@@ -54,6 +54,17 @@ class _ViewBase:
         return lr
 
     @property
+    def _needs_layout(self) -> bool:
+        """Whether this is a factory still holding raw input in its storage.
+
+        It owns no slots and no inline value, so it renders nothing and
+        structural edits are pure dict or list edits. Layout appears when
+        it is attached to a document, or materialised in place by the
+        first comment written on it.
+        """
+        return self._layout_root is None and not self._inline
+
+    @property
     def _doc_newline(self) -> str:
         r"""The active newline of the owning document, or ``"\n"`` if detached."""
         lr = self._layout_root

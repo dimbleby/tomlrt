@@ -253,7 +253,7 @@ def _write_header_slot(
     if h is None and c._needs_layout:  # noqa: SLF001
         if not pin:
             return None
-        c._materialise_layout(preserve_header=True)  # noqa: SLF001
+        c._materialise_layout(keep_header=True)  # noqa: SLF001
         h = _header_slot(c)
     if h is None:
         raise TOMLError(msg)
