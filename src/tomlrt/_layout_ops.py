@@ -1760,7 +1760,8 @@ def _move_private_subtree(
     """Detach and rebase private layout, leaving publication to the caller."""
     doc = dest_host._attached_doc  # noqa: SLF001
     old_depth = _subtree_depth(value)
-    slots = owned_slots(value)
+    # The private root owns the entire stream, already in document order.
+    slots = owned_slots(value._attached_doc)  # noqa: SLF001
     _release_private_binding(value)
     if host_path is None:
         host_path = new_prefix
