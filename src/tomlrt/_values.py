@@ -48,9 +48,6 @@ class ScalarValue:
         self.lexeme = lexeme
         self.value = value
 
-    def render(self) -> str:
-        return self.lexeme
-
     def render_into(self, out: list[str]) -> None:
         out.append(self.lexeme)
 
@@ -257,11 +254,6 @@ class CommaValue(Generic[_ItemT]):
     def clone(self) -> Self:
         """An independent copy of the value and everything in it."""
         return type(self)([item.clone() for item in self.items], self.opening)
-
-    def render(self) -> str:
-        out: list[str] = []
-        self.render_into(out)
-        return "".join(out)
 
     def render_into(self, out: list[str]) -> None:
         out.append(f"{self._open}{self.opening}")

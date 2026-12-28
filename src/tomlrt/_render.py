@@ -17,7 +17,7 @@ def render(doc: Document) -> str:
     out = [doc._preamble]  # noqa: SLF001
     slot = doc._head  # noqa: SLF001
     while slot is not None:
-        out.append(slot.render())
+        slot.render_into(out)
         slot = slot._next  # noqa: SLF001
     out.append(doc._trailing)  # noqa: SLF001
     return "".join(out)

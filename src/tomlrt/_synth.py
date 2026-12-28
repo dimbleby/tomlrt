@@ -505,7 +505,10 @@ def render_mapping(data: Mapping[str, object]) -> str:
     else:
         _unused, slots = _slot_run(data, DEFAULT_NEWLINE)
         preamble = ""
-    return preamble + "".join(slot.render() for slot in slots)
+    out = [preamble]
+    for slot in slots:
+        slot.render_into(out)
+    return "".join(out)
 
 
 __all__ = ["populate", "render_mapping"]
