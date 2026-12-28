@@ -483,8 +483,14 @@ wrong.
   different owner than the logical view says. Draws **fresh random
   seeds** each run and reports the failing seed for reproduction.
   Marked `slow`; skips if the corpus is not vendored.
+- `tests/test_fuzz_sources.py` — what an edit may be given to store: values
+  mixing new, borrowed, detached and repeated tables, some containing the
+  place they go to. Each step is mirrored on plain dicts and lists, and
+  checks that a table stored directly is attached if it was free. It does
+  not check comments or layout. Marked `slow`.
 - **Reproducing a fuzz failure.** The seed-driven fuzzers
-  (`test_fuzz_mutation.py`, `test_fuzz_detached.py`) prefix every
+  (`test_fuzz_mutation.py`, `test_fuzz_detached.py`,
+  `test_fuzz_sources.py`) prefix every
   failure — oracle mismatch or an exception raised from inside the
   library — with the seed of the program that caused it. Re-run the
   same test id with that seed pinned to replay exactly that one
