@@ -25,6 +25,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   number or date classes. `copy.deepcopy()` still does.
 - Members of a `class Color(int, Enum)` or `class Color(str, Enum)` are now written
   correctly, as values and as keys.
+- Replacing a value with a table no longer moves it to the end, when that table
+  has both dotted keys and headers.
+- Replacing a table no longer adds a final newline when the file has none and
+  ends with some other line.
+- A section that replaces the only key of a table goes where that key was, above
+  the table's other sections, if the table's header is no longer needed.
+- Adding a section below an indented header that it makes redundant no longer
+  doubles the indentation, or indents a comment instead of the new header.
+- Replacing the only key of a dotted table, such as `a.b = 1`, with an empty `AoT`
+  now writes `a.b = []` rather than adding an `[a]` header.
 
 ## [2.4.0] - 2026-12-23
 
