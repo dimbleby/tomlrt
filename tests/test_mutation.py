@@ -3853,7 +3853,16 @@ def test_aot_slice_moves_a_header_that_ends_the_file() -> None:
 
 
 def test_emptied_table_keeps_the_comments_of_its_last_key() -> None:
-    doc = tomlrt.loads("# about\n[a.b] # c\nk = 1\n\n[[rows]]\nv = 1\n")
+    doc = tomlrt.loads(
+        td("""
+        # about
+        [a.b] # c
+        k = 1
+
+        [[rows]]
+        v = 1
+        """)
+    )
     del doc["a"]["b"]
     doc["a"]["sub"] = Table.section({"x": 1})
     del doc["a"]["sub"]
@@ -3875,7 +3884,13 @@ def test_emptied_table_keeps_the_comments_of_its_last_key() -> None:
 
 
 def test_aot_repeated_body_takes_the_replaced_comments_once() -> None:
-    doc = tomlrt.loads("# old\n[[items]] # eol\nn = 1\n")
+    doc = tomlrt.loads(
+        td("""
+        # old
+        [[items]] # eol
+        n = 1
+        """)
+    )
     entry = Table.section({"n": 2})
     doc.aot("items")[0:1] = [entry, entry]
     assert tomlrt.dumps(doc) == td("""
@@ -3889,7 +3904,14 @@ def test_aot_repeated_body_takes_the_replaced_comments_once() -> None:
 
 
 def test_aot_entry_copied_from_its_own_document_matches_its_siblings() -> None:
-    doc = tomlrt.loads("v = 1\n\n  [[items]]\n    n = 1\n")
+    doc = tomlrt.loads(
+        td("""
+        v = 1
+
+          [[items]]
+            n = 1
+        """)
+    )
     doc.aot("items").append(doc)
     assert tomlrt.dumps(doc) == td("""
         v = 1
@@ -3906,7 +3928,15 @@ def test_aot_entry_copied_from_its_own_document_matches_its_siblings() -> None:
 
 
 def test_failed_aot_slice_leaves_every_entry_attached() -> None:
-    doc = tomlrt.loads("[[items]]\nn = 1\n\n[[items]]\nn = 2\n")
+    doc = tomlrt.loads(
+        td("""
+        [[items]]
+        n = 1
+
+        [[items]]
+        n = 2
+        """)
+    )
     items = doc.aot("items")
     with pytest.raises(ValueError, match="integer string conversion"):
         items[:] = [{"n": _UNPRINTABLE_INT}, {"n": 3}]
