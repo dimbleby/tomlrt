@@ -68,6 +68,8 @@ from tomlrt._values import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from tomlrt._slots import Slot
     from tomlrt._values import Value
 
@@ -144,7 +146,7 @@ class _Graft:
     def __init__(self, key: str, source: Container | AoT) -> None:
         self.key = key
         self.source = source
-        self.body: list[Slot] = []
+        self.body: Sequence[Slot] = ()
         self.blocks: list[Slot] = []
 
 
@@ -406,7 +408,7 @@ def _emit(
 
 def _graft_segments(
     node: _Graft, path: tuple[str, ...], nl: str
-) -> tuple[list[Slot], list[Slot]]:
+) -> tuple[Sequence[Slot], list[Slot]]:
     """``node``'s block, cloned under its key and split into its regions.
 
     A whole document has no header of its own, and takes one

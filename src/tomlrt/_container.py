@@ -559,8 +559,8 @@ class Container(_ViewBase, dict[str, Any]):
         """Replace the value at an already-bound key.
 
         Uses in-place swaps when the existing binding is a single KV.
-        Structural values take the delete + reinsert + move-to-anchor
-        path so the new view's Python identity becomes the live one.
+        Structural values replace the old binding outright, so the new
+        view's Python identity becomes the live one.
         """
         current = dict.__getitem__(self, key)
         if is_scalar(current) and (node := scalar_node(value)) is not None:
@@ -575,31 +575,30 @@ class Container(_ViewBase, dict[str, Any]):
         # `_validate_input` accepts and the branches above declined is
         # structural.
         assert isinstance(value, (Container, AoT))
-        with _layout_ops.reposition_install(self, key) as replacement:
-            replacement.promotion = self._insert_new(key, value)
+        with _layout_ops.replacing(self, key) as place:
+            self._insert_new(key, value, place)
 
     def _insert_new(
-        self, key: str, value: TomlInput
-    ) -> _layout_ops.PromotedHeader | None:
-        """Bind ``key`` for the first time at the document tail."""
+        self, key: str, value: TomlInput, place: _layout_ops.Place | None = None
+    ) -> None:
+        """Bind an absent ``key``, a structural value going in ``place`` if it can."""
         node = scalar_node(value)
         if node is not None:
             # Deliberately not routed through `append_synth_kv`: that
             # costs three extra call frames, measured at +6.5% on a
             # scalar insert — the commonest mutation there is.
-            promotion = _layout_ops.append_direct_kv(self, key, node)
+            _layout_ops.append_direct_kv(self, key, node)
             dict.__setitem__(self, key, value)
-            return promotion
-        if not is_structural(value):
-            return _layout_ops.append_synth_kv(self, key, value)
-        if value._layout_root is None:  # noqa: SLF001
-            if isinstance(value, Table):
-                _layout_ops.attach_section_at(self, (key,), value)
-                return None
-            if isinstance(value, AoT) and value:
-                _layout_ops.attach_aot(self, key, value)
-                return None
-        return _layout_ops.install_layout(self, key, value, move=_can_adopt(value))
+        elif not is_structural(value):
+            _layout_ops.append_synth_kv(self, key, value)
+        elif value._layout_root is None and isinstance(value, Table):  # noqa: SLF001
+            _layout_ops.attach_section_at(self, (key,), value, place=place)
+        elif value._layout_root is None and isinstance(value, AoT) and value:  # noqa: SLF001
+            _layout_ops.attach_aot(self, key, value, place)
+        else:
+            _layout_ops.install_layout(
+                self, key, value, move=_can_adopt(value), place=place
+            )
 
     def _replace_with_inline(self, key: str, value: TomlInput) -> None:
         """Prepare an inline value before replacing its current binding.
@@ -610,14 +609,8 @@ class Container(_ViewBase, dict[str, Any]):
         cst, decoded = self._synth_local_value(key, value)
         old = dict.__getitem__(self, key)
         if is_structural(old):
-            with _layout_ops.reposition_install(self, key) as replacement:
-                replacement.promotion = _layout_ops.append_direct_kv(
-                    self,
-                    key,
-                    cst,
-                    reinstall_as_dotted=replacement.dotted,
-                    replacement=replacement,
-                )
+            with _layout_ops.replacing(self, key) as place:
+                _layout_ops.append_direct_kv(self, key, cst, place=place)
                 dict.__setitem__(self, key, decoded)
             return
         slot = self._bindings[key]

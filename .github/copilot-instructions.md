@@ -225,14 +225,11 @@ them. Read roughly in this order:
   moved or copied. Header-bearing blocks splice once; implicit sections
   split their dotted body from descendant headers. Moves retain their
   views; copies replay slots through `_build_cloned_views`.
-  `reposition_install` gathers the completed replacement's owned slots once,
-  then restores its position when its footprint is contiguous and scope-safe.
-  Direct KV replacements use the saved body anchor on their first splice.
-  Those slots are already in document order; supporting headers are inserted
-  by their order keys, and physical adjacency alone establishes contiguity.
-  A caller reports destination-parent promotion through `PromotedHeader`,
-  since that supporting header and its displaced trivia are outside the new
-  binding's ownership. Splices do not record ambient installation state.
+  `replacing` removes a binding and yields its `Place`: the slot before the
+  gap, and whether a KV or a header may go there. Installers take it as an
+  optional argument and splice there directly, or else where a new key would
+  go; nothing is moved afterwards. A header may use the gap only if no KV
+  follows, so even a part-built section there has nothing to swallow.
   Populated AoTs install their entries directly, without an intermediate
   `key = []` placeholder or parent promotion. First entries use the same
   local, scope-safe child anchor as section children; only genuinely empty
