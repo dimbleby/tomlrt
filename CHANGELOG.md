@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Members of a `class Color(int, Enum)` or `class Color(str, Enum)` are now written
   correctly, as values and as keys.
 
-## [2.4.0] - 2026-23-14
+## [2.4.0] - 2026-12-23
 
 ### Changed
 
