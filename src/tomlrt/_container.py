@@ -157,19 +157,6 @@ class Container(_ViewBase, dict[str, Any]):
         return (header.key_path if header is not None else ()) + tuple(names)
 
     @property
-    def _parent(self) -> Container | None:
-        """The path-parent container, or ``None`` for an inline array element.
-
-        An AoT entry's immediate host is its array; its path parent is
-        the container holding that array. Assign :attr:`_host`, not this
-        read-only projection.
-        """
-        host = self._host
-        if isinstance(host, Container):
-            return host
-        return host._host if isinstance(host, AoT) else None  # noqa: SLF001
-
-    @property
     def _kind(self) -> _Kind:
         """The shape this container is in. See :class:`_Kind`."""
         if self._inline:
@@ -1361,10 +1348,7 @@ def _detached_inline_value(v: Container | Array) -> Value | None:
 
 def _clone_private_layout(value: Container | AoT) -> Table | AoT:
     """Copy structural layout into a private holder without taking its source."""
-    holder = Document()
-    source = value._attached_doc  # noqa: SLF001
-    holder._newline = source._newline  # noqa: SLF001
-    holder._section_blank_separated = source._section_blank_separated  # noqa: SLF001
+    holder = _layout_ops.private_holder(value._attached_doc)  # noqa: SLF001
     _layout_ops.install_layout(holder, "", value, move=False)
     result = dict.__getitem__(holder, "")
     assert isinstance(result, (Table, AoT))

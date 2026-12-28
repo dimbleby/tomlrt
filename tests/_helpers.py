@@ -38,13 +38,13 @@ import tomli
 
 import tomlrt
 from tomlrt import AoT, Array, Table
-from tomlrt._container import _is_section
+from tomlrt._container import Container, _is_section
 from tomlrt._slots import KVSlot, StructuralHeaderSlot
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
 
-    from tomlrt._container import Container, Document, TomlInput
+    from tomlrt._container import Document, TomlInput
     from tomlrt._slots import Slot
 
 
@@ -291,10 +291,13 @@ def check_view_caches(doc: Document, ctx: str) -> None:
                 f"{where}: _bindings[{k!r}] host/path mismatch"
             )
             bound_kvs.add(id(kv))
-            cur: Container | None = c
-            while cur is not None and cur._path != kv.host_path:  # noqa: SLF001
-                cur = cur._parent  # noqa: SLF001
-            assert cur is not None, f"{where}: kv.host_path not an ancestor"
+            cur = c
+            while cur._path != kv.host_path:  # noqa: SLF001
+                host = cur._host  # noqa: SLF001
+                assert isinstance(host, Container), (
+                    f"{where}: kv.host_path not an ancestor"
+                )
+                cur = host
             assert governing_header[id(kv)] is cur._header, (  # noqa: SLF001
                 f"{where}: KV governing header disagrees with host container"
             )

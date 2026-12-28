@@ -3,7 +3,7 @@
 A top-level inline table is a single ``KVSlot`` whose value is an
 ``InlineTableValue``; mutations edit its ``items`` plus the logical dict
 view. Dotted-key entries like ``{a.b = 1}`` live in the outermost inline
-root with multi-component ``key_parts``, so lookups climb ``_parent``
+root with multi-component ``key_parts``, so lookups climb ``_host``
 before splicing.
 
 Structural layout fixes — bracket pads, comma state, EOL comments, and
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from tomlrt import _container
 from tomlrt._comma_ops import (
     _value_indent,
     _value_newline,
@@ -44,9 +45,9 @@ def _inline_location(
     names = []
     while cur._value is None:  # noqa: SLF001
         names.append(cur._name)  # noqa: SLF001
-        parent = cur._parent  # noqa: SLF001
-        assert parent is not None, "internal: inline-dotted-inner without _parent"
-        cur = parent
+        host = cur._host  # noqa: SLF001
+        assert isinstance(host, _container.Container), "dotted keys nest in tables"
+        cur = host
     names.reverse()
     return cur, cur._value, tuple(names)  # noqa: SLF001
 
