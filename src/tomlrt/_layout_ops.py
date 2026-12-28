@@ -54,7 +54,7 @@ from tomlrt._values import (
     make_keyparts,
     respell_key_prefix,
 )
-from tomlrt._view import _View, is_inline_value, is_structural
+from tomlrt._view import View, is_inline_value, is_structural
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
@@ -862,24 +862,18 @@ def _transplant_to_orphan(
     _root_orphan_subtree(orphan, val, path, outer)
 
 
-def retarget_views(root: _View, doc: Document | None) -> None:
-    """Change a subtree's document without disturbing internal bindings."""
-    for view in _walk_views((root,)):
-        assert isinstance(view, (_container.Container, _array.AoT, _array.Array))
-        view._layout_root = doc  # noqa: SLF001
-
-
-def _walk_views(vals: Iterable[_View]) -> Iterator[_View]:
-    """Yield subtree views in preorder without recursive calls.
+def retarget_views(root: View, doc: Document | None) -> None:
+    """Change a subtree's document without disturbing internal bindings.
 
     Resume each parent's child iterator after its child's whole subtree.
     Scalars are skipped, and the pending stack grows only with depth.
     """
-    pending: list[Iterator[object]] = [iter(vals)]
+    root._layout_root = doc  # noqa: SLF001
+    pending = [root._view_children()]  # noqa: SLF001
     while pending:
         for node in pending[-1]:
-            if isinstance(node, _View):
-                yield node
+            if isinstance(node, View):
+                node._layout_root = doc  # noqa: SLF001
                 pending.append(node._view_children())  # noqa: SLF001
                 break
         else:
@@ -892,14 +886,12 @@ def _detach_displaced_inline(root: Container | Array) -> None:
     while pending:
         current = pending.pop()
         current._host = None  # noqa: SLF001
-        if isinstance(current, _array.Array) or current._value is not None:  # noqa: SLF001
-            for node in _walk_views((current,)):
-                node._reset_displaced()  # noqa: SLF001
+        if current._value is not None:  # noqa: SLF001
+            retarget_views(current, None)
         else:
-            current._reset_displaced()  # noqa: SLF001
-            pending.extend(
-                child for child in current.values() if is_inline_value(child)
-            )
+            current._layout_root = None  # noqa: SLF001
+            children = current._view_children()  # noqa: SLF001
+            pending.extend(child for child in children if is_inline_value(child))
 
 
 def reset_displaced_views(*vals: object) -> None:
@@ -1191,12 +1183,12 @@ def _child_header_anchor(parent: Container) -> Slot | None:
     return tail
 
 
-def contains(view: _View, other: Container | AoT | Array) -> bool:
+def contains(view: View, other: View) -> bool:
     """Whether ``other`` is ``view`` or lies within it.
 
     Paths cannot tell: every entry of an array of tables shares one.
     """
-    cur: Container | AoT | Array | None = other
+    cur: View | None = other
     while cur is not None:
         if cur is view:
             return True
@@ -2072,7 +2064,7 @@ class _SourceCapture:
         if ancestors is None:
             ancestors = set()
             for site in self._sites:
-                cur: Container | AoT | Array | None = site
+                cur: View | None = site
                 while cur is not None and id(cur) not in ancestors:
                     ancestors.add(id(cur))
                     cur = cur._host  # noqa: SLF001

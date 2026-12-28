@@ -41,7 +41,7 @@ from tomlrt._values import (
     ArrayItem,
     ArrayValue,
 )
-from tomlrt._view import _View
+from tomlrt._view import _ViewBase
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -65,7 +65,7 @@ if TYPE_CHECKING:
 _T = TypeVar("_T")
 
 
-class Array(_View, list[Any]):
+class Array(_ViewBase, list[Any]):
     """An inline TOML array.
 
     `Array` is a `list` subclass, so ``isinstance(arr, list)`` holds and
@@ -189,11 +189,6 @@ class Array(_View, list[Any]):
     @override
     def _view_children(self) -> Iterator[object]:
         return list.__iter__(self)
-
-    @override
-    def _reset_displaced(self) -> None:
-        # ``_value`` stays: it's reused if this view is attached elsewhere.
-        self._layout_root = None
 
     @property
     def multiline(self) -> bool:
@@ -527,7 +522,7 @@ def _prepare_slice_assignment(
     return indices, values
 
 
-class AoT(_View, list["Table"]):
+class AoT(_ViewBase, list["Table"]):
     """An array of tables, written as repeated headers such as ``[[products]]``.
 
     `AoT` is a `list[Table]` subclass, so ``isinstance(aot, list)`` holds

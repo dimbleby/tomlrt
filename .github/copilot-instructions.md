@@ -105,12 +105,12 @@ them. Read roughly in this order:
 ### Foundation
 
 - **`_errors.py`** — public exception hierarchy.
-- **`_view.py`** — `_View`, the marker base shared by `Container`,
-  `AoT` and `Array`. It declares `_layout_root` (the document a view
+- **`_view.py`** — `View` names the union of `Container`, `AoT` and
+  `Array` for type checking and their shared `_ViewBase` at runtime.
+  The base declares `_layout_root` (the document a view
   reads and writes through, or `None` when detached) and `_inline`
-  (whether the view is an inline value), plus two hooks:
-  `_view_children` for descent and `_reset_displaced` for detaching a
-  view whose backing CST has gone, and the `is_inline_value` and
+  (whether the view is an inline value), plus the `_view_children`
+  hook for descent and the `is_inline_value` and
   `is_structural` predicates over `_inline`. It also owns the copy protocol: `__deepcopy__`
   delegates to `__copy__` — copying a view is always deep — and the
   `__copy__` stub makes a subclass that forgets to implement it raise
@@ -243,7 +243,7 @@ them. Read roughly in this order:
   Inline replacements prepare their value before entering the replacement
   context, so conversion precedes deletion.
   Removal separates physical slot discovery (`owned_slots`) from logical
-  traversal (`_walk_views`). Unlinking leaves the logical subtree intact:
+  traversal (`retarget_views`). Unlinking leaves the logical subtree intact:
   walk its views directly during transplantation, including inline descendants.
   Internal hot-path conventions:
   - **Headed containers (`Document`, `SECTION`)** maintain `_body_tail`
