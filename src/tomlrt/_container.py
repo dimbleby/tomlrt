@@ -65,9 +65,9 @@ from tomlrt._scalar import (
     CHECKED_SCALARS,
     PLAIN_SCALARS,
     SCALAR_TYPES,
-    coerce_scalar,
     deepcopy_payload,
     is_scalar,
+    scalar_node,
     validate_scalar,
 )
 from tomlrt._typecheck import (
@@ -563,8 +563,9 @@ class Container(_ViewBase, dict[str, Any]):
         path so the new view's Python identity becomes the live one.
         """
         current = dict.__getitem__(self, key)
-        if is_scalar(current) and is_scalar(value):
-            self._replace_scalar(key, value)
+        if is_scalar(current) and (node := scalar_node(value)) is not None:
+            self._bindings[key].value = node
+            dict.__setitem__(self, key, value)
             return
         if not is_structural(value):
             self._replace_with_inline(key, value)
@@ -581,12 +582,12 @@ class Container(_ViewBase, dict[str, Any]):
         self, key: str, value: TomlInput
     ) -> _layout_ops.PromotedHeader | None:
         """Bind ``key`` for the first time at the document tail."""
-        if is_scalar(value):
+        node = scalar_node(value)
+        if node is not None:
             # Deliberately not routed through `append_synth_kv`: that
-            # costs three extra call frames and a duplicated `is_scalar`
-            # test, measured at +6.5% on a scalar insert — the commonest
-            # mutation there is.
-            promotion = _layout_ops.append_direct_kv(self, key, coerce_scalar(value))
+            # costs three extra call frames, measured at +6.5% on a
+            # scalar insert — the commonest mutation there is.
+            promotion = _layout_ops.append_direct_kv(self, key, node)
             dict.__setitem__(self, key, value)
             return promotion
         if not is_structural(value):
@@ -599,12 +600,6 @@ class Container(_ViewBase, dict[str, Any]):
                 _layout_ops.attach_aot(self, key, value)
                 return None
         return _layout_ops.install_layout(self, key, value, move=_can_adopt(value))
-
-    def _replace_scalar(self, key: str, value: Scalar) -> None:
-        """Replace a scalar while preserving its existing KV slot."""
-        slot = self._bindings[key]
-        slot.value = coerce_scalar(value)
-        dict.__setitem__(self, key, value)
 
     def _replace_with_inline(self, key: str, value: TomlInput) -> None:
         """Prepare an inline value before replacing its current binding.
@@ -1646,8 +1641,9 @@ def _synth_value(
     Retain ``layout_root`` across child conversions: user mapping and time
     zone hooks can reattach the host while an unpublished subtree is being built.
     """
-    if is_scalar(v):
-        return coerce_scalar(v), v
+    node = scalar_node(v)
+    if node is not None:
+        return node, node.value
     parent = host if isinstance(host, Container) else None
     cst: Value
     view: Array | Container

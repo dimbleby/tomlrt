@@ -212,9 +212,9 @@ them. Read roughly in this order:
   place that derives implicit containers from slot paths.
 - **`_synth.py`** — plans Python mappings in input order, then emits
   body-before-subsection layout. Plans hold the eventual KV slots,
-  section/AoT subplans, and deferred source-layout grafts. KV key spelling
-  and graft copying stay in emission, after input validation; pending
-  slots remain private and unlinked until their spelling is complete.
+  section/AoT subplans, and deferred source-layout grafts. KV slots are
+  complete when planned but stay private and unlinked; graft copying
+  waits for emission, after input validation.
   Serialization consumes synthesized or extracted slot runs directly;
   only document construction builds logical views over them.
 - **`_layout_ops.py`** — section-side mutation primitives: insert
