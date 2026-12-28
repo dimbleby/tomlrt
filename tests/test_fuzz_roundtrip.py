@@ -301,6 +301,7 @@ def test_document_invariants(case: tuple[str, dict[str, Any]]) -> None:
 _FORMAT_OPTIONS = st.builds(
     FormatOptions,
     normalize_comments=st.booleans(),
+    strip_comments=st.booleans(),
     indent=st.integers(min_value=0, max_value=4),
     eol_comment_spaces=st.integers(min_value=0, max_value=3),
     multiline_trailing_comma=st.booleans(),

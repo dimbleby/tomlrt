@@ -126,9 +126,17 @@ quote style:
 
 Bare keys stay bare, and multi-line strings stay multi-line.
 
-### Comment normalization
+### Comments
 
 Formatting adds one space after `#` and removes trailing whitespace from comment
 text. Empty comments remain `#`.
 
 Pass `FormatOptions(normalize_comments=False)` to leave comment text untouched.
+
+To remove all comments, use:
+
+```python
+doc.format(options=tomlrt.FormatOptions(strip_comments=True))
+```
+
+This takes precedence over `normalize_comments` and `eol_comment_spaces`.
