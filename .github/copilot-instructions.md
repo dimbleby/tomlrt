@@ -301,8 +301,8 @@ them. Read roughly in this order:
   inline values (single-line stays single-line; multi-line stays
   multi-line) and idempotent. The structural counterpart is
   `_comma_ops`, which owns *changing* layout; this module owns
-  *canonicalising* the layout you already have. It splits gaps with `Gap`,
-  and rebuilds each one from its comments alone (`_canon_gap`). Also owns
+  *canonicalising* the layout you already have. It reuses one separator
+  between items, splitting only commented gaps with `Gap`. Also owns
   `set_comma_value_multiline` — the shared single ↔ multi-line
   expand / collapse for any `CommaValue`, used by both
   `Array.set_multiline` and the inline-table multi-line control.

@@ -37,9 +37,12 @@ def test_format_headered_dotted_keys(benchmark: BenchmarkFixture) -> None:
 
 
 def test_format_multiline_array_without_comments(benchmark: BenchmarkFixture) -> None:
-    """The shape `_canon_multiline_shape` can canonicalise without text passes.
-
-    A comment-free multi-line array has no text to carry over.
-    """
     source = "[a]\nvalues = [\n" + "".join(f"  {i},\n" for i in range(2_000)) + "]\n"
     benchmark.pedantic(tomlrt.Table.format, setup=_prepared(source), rounds=50)
+
+
+def test_format_multiline_array_with_one_comment(benchmark: BenchmarkFixture) -> None:
+    """One comment should cost one gap's worth of comment handling."""
+    items = "".join(f"  {i},\n" for i in range(2_000))
+    source = f"[a]\nvalues = [\n{items}  # end\n]\n"
+    benchmark.pedantic(tomlrt.Table.format, setup=_prepared(source), rounds=10)
