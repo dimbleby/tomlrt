@@ -6769,6 +6769,34 @@ def test_install_a_popped_orphan_into_its_own_descendant() -> None:
     assert _reparses(out) == doc.to_dict()
 
 
+def test_an_emptied_root_and_its_former_child_both_stay_live() -> None:
+    doc = tomlrt.loads("[root.a]\nb.c = 1\n\n[root.a.e]\nq = 1\n\n[dest]\nz = 0\n")
+    orphan = doc.pop("root")
+
+    child = orphan.pop("a")
+    doc["m0"] = child
+    doc["m1"] = orphan
+    child["x"] = 2
+    orphan["y"] = 3
+
+    out = tomlrt.dumps(doc)
+    assert out == td("""
+        [dest]
+        z = 0
+
+        [m0]
+        b.c = 1
+        x = 2
+
+        [m0.e]
+        q = 1
+
+        [m1]
+        y = 3
+        """)
+    assert _reparses(out) == doc.to_dict()
+
+
 def test_adopting_each_level_of_a_popped_chain_leaves_no_phantom() -> None:
     """Each explicitly popped level can be reattached independently."""
     doc = tomlrt.loads(

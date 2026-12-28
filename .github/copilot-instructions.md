@@ -378,9 +378,7 @@ wrong.
 - **Every materialized view names its immediate owner with `_host`.**
   Inline elements name their containing `Array`; keyed values name their
   `Container`; AoT entries name their `AoT`. An AoT itself is held by a
-  `Container`. `Container._parent` projects the path parent, skipping the
-  AoT, and is `None` for inline array elements. Assign `_host`, not
-  `_parent`. Factory storage can merely reference independently owned
+  `Container`. Factory storage can merely reference independently owned
   views, so it does not establish ownership. `_decode_value` and `_synth_value`
   receive one immediate host, not separate array and table parents. Decoding
   binds fresh views directly; synthesis claims array elements after conversion.

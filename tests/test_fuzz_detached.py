@@ -452,20 +452,3 @@ def test_writing_to_a_popped_subtree_leaves_no_ref_behind() -> None:
 
     assert foreign_refs(doc) == []
     check_view_caches(doc, "popped subtree mutation")
-
-
-def test_adopting_a_slotless_orphan_root_unbinds_it() -> None:
-    """Adopting an explicitly emptied root leaves no holder binding."""
-    doc = tomlrt.loads("[root.a]\nb.c = 1\n\n[root.a.e]\nq = 1\n\n[dest]\nz = 0\n")
-    orphan = doc.pop("root")
-    private = orphan._layout_root  # noqa: SLF001
-    assert private is not None
-
-    doc["m0"] = orphan.pop("a")
-    doc["m1"] = orphan
-
-    assert dict.keys(private) == {}.keys()
-    assert foreign_refs(private) == []
-    check_slot_chain(private, "emptied orphan")
-    out = tomlrt.dumps(doc)
-    assert tomli.loads(out) == doc.to_dict()

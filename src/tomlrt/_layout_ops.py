@@ -701,8 +701,8 @@ def _materialise_empty_inline_table(
     doc: Document,
 ) -> None:
     """Re-materialise an empty inline table for a now-empty dotted section."""
-    parent = c._parent  # noqa: SLF001
-    assert parent is not None
+    parent = c._host  # noqa: SLF001
+    assert isinstance(parent, _container.Container)
     names: list[str] = []
     host = _nearest_header_host(c, names)
     names.reverse()
@@ -722,34 +722,6 @@ def _materialise_empty_inline_table(
     c._bindings.clear()  # noqa: SLF001
     c._inline = True  # noqa: SLF001
     c._value = val  # noqa: SLF001
-
-
-def _root_orphan_subtree(
-    orphan: Document,
-    val: Container | AoT,
-    path: tuple[str, ...],
-    outer: Sequence[KVSlot],
-) -> None:
-    """Give a transplanted subtree a valid, self-consistent home in ``orphan``."""
-    chain: list[Container] = [orphan]
-    for part in path[:-1]:
-        step = _container.Table()
-        step._wire(  # noqa: SLF001
-            layout_root=orphan,
-            parent=chain[-1],
-            name=part,
-        )
-        dict.__setitem__(chain[-1], part, step)
-        chain.append(step)
-    parent = chain[-1]
-    val._host = parent  # noqa: SLF001
-    val._name = path[-1]  # noqa: SLF001
-    dict.__setitem__(parent, path[-1], val)
-
-    if outer:
-        orphan._body_tail = outer[-1]  # noqa: SLF001
-        if isinstance(val, _array.AoT):
-            parent._bindings[path[-1]] = outer[0]  # noqa: SLF001
 
 
 def _unlink_direct_kv(parent: Container, key: str, kv: KVSlot, doc: Document) -> None:
@@ -838,19 +810,25 @@ def _unlink_keys(c: Container, keys: Sequence[str], *, materialise_empty: bool) 
             reset_displaced_views(value)
 
 
+def private_holder(source: Document) -> Document:
+    """A document with ``source``'s conventions, to hold one detached root."""
+    holder = _container.Document()
+    holder._newline = source._newline  # noqa: SLF001
+    holder._section_blank_separated = source._section_blank_separated  # noqa: SLF001
+    return holder
+
+
 def _transplant_to_orphan(
     val: Container | AoT, slots: list[Slot], source: Document
 ) -> None:
     """Give ``val``'s unlinked ``slots`` a private document to live on.
 
-    Any outer-hosted dotted KVs are rebased to ``orphan``'s root scope
-    (``host_path=()``) and hoisted ahead of descendant headers so the
-    orphan is a valid TOML document with contiguous root body KVs.
+    It keeps its path there. Any outer-hosted dotted KVs are rebased to the
+    document's root scope (``host_path=()``) and hoisted ahead of descendant
+    headers, for a valid document with contiguous root body KVs.
     """
-    orphan = _container.Document()
-    orphan._newline = nl = source._newline  # noqa: SLF001
-    orphan._section_blank_separated = source._section_blank_separated  # noqa: SLF001
-    orphan._detached_root = val  # noqa: SLF001
+    orphan = private_holder(source)
+    nl = orphan._newline  # noqa: SLF001
     path = val._path  # noqa: SLF001
     outer = [s for s in slots if _spells_own_key(s, len(path))]
     if outer:
@@ -863,8 +841,16 @@ def _transplant_to_orphan(
             blocks = (s for s in slots if not _spells_own_key(s, len(path)))
             slots = [*outer, *blocks]
     _link_run_between(None, slots, None, orphan)
+    parent = ensure_implicit_chain(orphan, path[:-1])
+    if outer:
+        orphan._body_tail = outer[-1]  # noqa: SLF001
+        if isinstance(val, _array.AoT):
+            parent._bindings[path[-1]] = outer[0]  # noqa: SLF001
+    val._host = parent  # noqa: SLF001
+    val._name = path[-1]  # noqa: SLF001
     retarget_views(val, orphan)
-    _root_orphan_subtree(orphan, val, path, outer)
+    dict.__setitem__(parent, path[-1], val)
+    orphan._detached_root = val  # noqa: SLF001
 
 
 def retarget_views(root: View, doc: Document | None) -> None:
@@ -1659,8 +1645,6 @@ def install_layout(
     if isinstance(source, _array.AoT) and not source:
         if not move:
             source = _array.AoT()
-        elif source._layout_root is not None:  # noqa: SLF001
-            _release_private_binding(source)
         _bind_aot(parent, key, source)
         promotion = _materialise_empty_aot(source)
         dict.__setitem__(parent, key, source)
@@ -1675,7 +1659,7 @@ def install_layout(
     host = _nearest_header_host(parent) if implicit else parent
     host_path = host._path if implicit else target_path  # noqa: SLF001
     if move:
-        slots = _move_private_subtree(source, parent, target_path, host_path=host_path)
+        slots = _move_private_subtree(source, parent, target_path, host_path)
     else:
         slots = clone_graft_slots(
             source,
@@ -1703,53 +1687,28 @@ def install_layout(
     return None
 
 
-def _release_private_binding(value: Container | AoT) -> None:
-    """Discard a detached root's holder."""
-    root = value._layout_root  # noqa: SLF001
-    assert root is not None
-    assert root._detached_root is value  # noqa: SLF001
-    root._detached_root = None  # noqa: SLF001
-    root._head = root._tail = None  # noqa: SLF001
-    parent = value._host  # noqa: SLF001
-    assert isinstance(parent, _container.Container)
-    dict.__delitem__(parent, value._name)  # noqa: SLF001
-    node: Container | None = parent
-    while node is not None:
-        node._bindings.clear()  # noqa: SLF001
-        node._body_tail = None  # noqa: SLF001
-        node = node._parent  # noqa: SLF001
-    value._host = None  # noqa: SLF001
-
-
 def _move_private_subtree(
     value: Container | AoT,
     dest_host: Container | AoT,
-    new_prefix: tuple[str, ...],
-    *,
-    host_path: tuple[str, ...] | None = None,
+    path: tuple[str, ...],
+    host_path: tuple[str, ...],
 ) -> list[Slot]:
-    """Detach and rebase private layout, leaving publication to the caller."""
+    """Rebase a detached root to ``path``, leaving publication to the caller.
+
+    Its private document is left behind, with nothing referring to it.
+    """
     doc = dest_host._attached_doc  # noqa: SLF001
     old_depth = _subtree_depth(value)
     # The private root owns the entire stream, already in document order.
     slots = owned_slots(value._attached_doc)  # noqa: SLF001
-    _release_private_binding(value)
-    if host_path is None:
-        host_path = new_prefix
     for slot in slots:
-        _rebase_slot(
-            slot,
-            old_depth,
-            new_prefix,
-            host_path,
-            doc._newline,  # noqa: SLF001
-        )
+        _rebase_slot(slot, old_depth, path, host_path, doc._newline)  # noqa: SLF001
     if isinstance(value, _array.AoT):
         assert isinstance(dest_host, _container.Container)
         value._host = dest_host  # noqa: SLF001
     else:
         value._host = dest_host  # noqa: SLF001
-    value._name = new_prefix[-1]  # noqa: SLF001
+    value._name = path[-1]  # noqa: SLF001
     retarget_views(value, doc)
     return slots
 
@@ -2027,7 +1986,7 @@ def _install_entry(
         items = list(_mapping_items(body))
         dict.clear(table)
     elif free:
-        slots = _move_private_subtree(table, aot, path)
+        slots = _move_private_subtree(table, aot, path, path)
         own_header = table._header  # noqa: SLF001
         slots = _aot_entry_body(slots, own_header, path)
     else:

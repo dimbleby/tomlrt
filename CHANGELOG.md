@@ -7,22 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- `copy.copy(doc)` and `Document(data)` no longer copy values of your own string,
-  number or date classes. `copy.deepcopy()` still does.
-- `doc.update(...)` now adds a table that you removed from a document, rather
-  than a copy of it, just as `doc[key] = table` does.
-- Reordering an array of tables by assigning to a slice, such as
-  `items[::-1] = items`, now keeps your references to its entries live.
-
 ### Fixed
 
-- Reordering or filtering an array of tables by assigning to a slice no longer
+- `doc.update(...)` now adds a table that you removed from a document, rather
+  than a copy of it, just as `doc[key] = table` does.
+- Reordering or filtering an array of tables by assigning to a slice, such as
+  `items[::-1] = items`, no longer disconnects your references to its entries,
   repeats comments, or leaves them on the wrong table.
 - A table left empty by deleting its last key no longer loses its comments when
   you add a section to it.
 - `copy.deepcopy([doc, doc["a"]])` now keeps the document and its table connected.
+- `copy.copy(doc)` and `Document(data)` no longer copy values of your own string,
+  number or date classes. `copy.deepcopy()` still does.
 - Members of a `class Color(int, Enum)` or `class Color(str, Enum)` are now written
   correctly, as values and as keys.
 
