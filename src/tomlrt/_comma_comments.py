@@ -19,11 +19,11 @@ if sys.version_info >= (3, 12):
 else:  # pragma: no cover -- backport for Python < 3.12
     from typing_extensions import override
 
-from tomlrt._comma_ops import _value_indent, get_gap, set_gap
+from tomlrt._comma_ops import Gap, _value_indent, get_gap, set_gap
 from tomlrt._comment_text import (
+    _decode_comment,
     _encode_comment,
     _extract_leading_comments,
-    _line_to_comment,
     _render_comment_lines,
     _split_attached_block,
     _validate_comment_entries,
@@ -45,13 +45,8 @@ _EntriesT = TypeVar("_EntriesT", bound="tuple[str | None, ...]")
 
 
 # ---------------------------------------------------------------------------
-# Per-item reads and writes
+# Per-item writes
 # ---------------------------------------------------------------------------
-
-
-def _read_eol(value: CommaValue[_ItemT], idx: int) -> str | None:
-    """Decoded EOL comment on item ``idx``, or None."""
-    return _line_to_comment(get_gap(value, idx + 1).comment)
 
 
 def _set_eol(value: CommaValue[_ItemT], idx: int, comment: str, nl: str) -> None:
@@ -64,16 +59,6 @@ def _clear_eol(value: CommaValue[_ItemT], idx: int) -> None:
     gap = get_gap(value, idx + 1)
     gap.set_comment("")
     set_gap(value, idx + 1, gap)
-
-
-def _read_above_block(value: CommaValue[_ItemT], idx: int) -> tuple[str | None, ...]:
-    """Decoded full block above item ``idx``."""
-    return tuple(_line_to_comment(x) for x in split_lines(get_gap(value, idx).above))
-
-
-def _read_above_comments(value: CommaValue[_ItemT], idx: int) -> tuple[str, ...]:
-    """Decoded comment run attached to the top of item ``idx``."""
-    return _extract_leading_comments(get_gap(value, idx).lower)
 
 
 def _set_above_block(
@@ -265,7 +250,10 @@ class CommaEolView(_CommaView[_KeyT, str, _ItemT]):
 
     @override
     def _get(self, idx: int) -> str | None:
-        return _read_eol(self._a.value(), idx)
+        text = self._a.value().items[idx].gap
+        if "#" not in text:
+            return None
+        return _decode_comment(Gap(text).comment_rows[0])
 
     @override
     def __setitem__(self, key: _KeyT, value: str) -> None:
@@ -290,7 +278,10 @@ class CommaLeadingView(_CommaView[_KeyT, "tuple[str, ...]", _ItemT]):
 
     @override
     def _get(self, idx: int) -> tuple[str, ...] | None:
-        return _read_above_comments(self._a.value(), idx) or None
+        text = self._a.value().gap_before(idx)
+        if "#" not in text or text.count("\n") < 2:
+            return None
+        return _extract_leading_comments(Gap(text).lower) or None
 
     @override
     def __setitem__(self, key: _KeyT, value: tuple[str, ...] | list[str]) -> None:
@@ -309,7 +300,10 @@ class CommaLeadingBlockView(_CommaView[_KeyT, "tuple[str | None, ...]", _ItemT])
 
     @override
     def _get(self, idx: int) -> tuple[str | None, ...] | None:
-        return _read_above_block(self._a.value(), idx) or None
+        text = self._a.value().gap_before(idx)
+        if text.count("\n") < 2:
+            return None
+        return tuple(_decode_comment(x) for x in split_lines(Gap(text).above)) or None
 
     @override
     def __setitem__(

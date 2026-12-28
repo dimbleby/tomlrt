@@ -1640,9 +1640,10 @@ def test_section_scoped() -> None:
     """)
 
 
-def test_format_canonicalises_epilogue() -> None:
-    src = "key = 1\n#trailing  \n#  more  \n"
-    assert _roundtrip(src) == "key = 1\n# trailing\n# more\n"
+@pytest.mark.parametrize("final_newline", ["", "\n"])
+def test_format_canonicalises_epilogue(final_newline: str) -> None:
+    src = "key = 1\n#trailing  \n#  more  " + final_newline
+    assert _roundtrip(src) == "key = 1\n# trailing\n# more" + final_newline
 
 
 def test_format_canonicalises_epilogue_no_comments_flag() -> None:

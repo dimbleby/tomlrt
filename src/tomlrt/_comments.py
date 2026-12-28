@@ -23,7 +23,6 @@ from tomlrt._comment_text import (
     _decode_comment,
     _encode_comment,
     _extract_leading_comments,
-    _line_to_comment,
     _lines_to_comments,
     _render_comment_lines,
     _set_attached_block,
@@ -132,7 +131,7 @@ class EolCommentView(_SlotKeyedView[str]):
 
     @override
     def _get(self, slot: KVSlot) -> str | None:
-        return _read_eol_comment(slot.eol)
+        return _decode_comment(slot.eol)
 
     @override
     def _clear(self, slot: KVSlot) -> None:
@@ -154,7 +153,7 @@ def _read_leading_block(slot: Slot) -> tuple[str | None, ...]:
     """
     above, attached, _indent = _split_attached_block(slot.leading)
     lines = split_lines(above + attached)
-    return tuple(_line_to_comment(line) for line in lines)
+    return tuple(_decode_comment(line) for line in lines)
 
 
 def _write_leading_block(
@@ -268,7 +267,7 @@ def _header_comment_get(c: Container) -> str | None:
         # section. Setters still raise -- silently dropping a write
         # would be a footgun.
         return None
-    return _read_eol_comment(h.eol)
+    return _decode_comment(h.eol)
 
 
 def _header_comment_set(c: Container, value: str | None) -> None:
@@ -319,13 +318,6 @@ def _header_leading_block_set(c: Container, value: tuple[str | None, ...]) -> No
     _write_leading_block(c, h, block)
 
 
-def _read_eol_comment(eol: str) -> str | None:
-    """The decoded EOL comment in ``eol``, or ``None`` if it carries none."""
-    if "#" not in eol:
-        return None
-    return _decode_comment(split_line(eol)[1])
-
-
 def _clear_eol_comment(eol: str) -> str:
     """``eol`` without its comment, and without the gap that introduced it.
 
@@ -368,7 +360,7 @@ def _doc_epilogue_get(doc: Document) -> tuple[str | None, ...]:
     # Full fidelity: comment lines decode to text, blank lines become None
     # (including a blank that separates the epilogue from the last slot).
     lines = split_lines(doc._trailing)  # noqa: SLF001
-    return tuple(_line_to_comment(line) for line in lines)
+    return tuple(_decode_comment(line) for line in lines)
 
 
 def _doc_epilogue_set(doc: Document, value: tuple[str | None, ...]) -> None:

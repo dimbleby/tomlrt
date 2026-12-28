@@ -39,9 +39,7 @@ from tomlrt._scalar import _STRING_ESCAPES
 from tomlrt._slots import KVSlot, StructuralHeaderSlot
 from tomlrt._trivia import (
     leading_ws,
-    retarget_newlines,
     separator_end,
-    split_line,
     split_lines,
     strip_trailing_ws,
 )
@@ -184,32 +182,31 @@ def _resolve_format_options(
 # ---------------------------------------------------------------------------
 
 
-def _canon_comment_text(text: str) -> str:
-    """Rewrite a comment lexeme to canonical ``# body`` / ``#`` form."""
-    assert text.startswith("#"), text
-    body = text[1:].rstrip().lstrip(" \t")
+def _canon_comment_text(line: str, options: FormatOptions) -> str:
+    """Keep the comment on a row, optionally normalising it to ``# body``."""
+    body = line.partition("#")[2]
+    if not options.normalize_comments:
+        return "#" + body.rstrip("\r\n")
+    body = body.rstrip().lstrip(" \t")
     return "# " + body if body else "#"
 
 
-def _canon_trivia_text(t: str, *, comments: bool, comment_indent: str = "") -> str:
-    """Return ``t`` with its lines normalised.
-
-    Strips trailing whitespace, collapses runs of blank lines, and restamps
-    comments with ``comment_indent``. Comment text is rewritten via
-    :func:`_canon_comment_text` when ``comments`` is true; newline
-    retargeting is left to the caller.
-    """
+def _canon_trivia_text(
+    t: str, nl: str, options: FormatOptions, comment_indent: str = ""
+) -> str:
+    """Reindent comment lines and collapse each run of blank lines to one."""
     out: list[str] = []
     previous_line_blank = False
     for line in split_lines(t):
-        pre, comment, term = split_line(line)
-        if comment:
+        blank = "#" not in line
+        if not blank:
             out.append(comment_indent)
-            out.append(_canon_comment_text(comment) if comments else comment)
-            out.append(term)
-        elif not previous_line_blank:
-            out.append(pre.strip(" \t") + term)
-        previous_line_blank = not comment
+            out.append(_canon_comment_text(line, options))
+        elif previous_line_blank:
+            continue
+        if line.endswith("\n"):
+            out.append(nl)
+        previous_line_blank = blank
     return "".join(out)
 
 
@@ -244,9 +241,7 @@ def _canon_leading(
     middle = strip_trailing_ws(leading[cut:])
 
     if middle:
-        middle = _canon_trivia_text(
-            retarget_newlines(middle, nl), comments=options.normalize_comments
-        )
+        middle = _canon_trivia_text(middle, nl, options)
 
     if target_blanks is None:
         n_blanks = head_count
@@ -270,12 +265,8 @@ def _canon_eol(
     """End a row, preserving authored comment spacing only after an opener."""
     if "#" not in eol:
         return term
-    pre, comment, _term = split_line(eol)
-    if not opening:
-        pre = " " * options.eol_comment_spaces
-    if options.normalize_comments:
-        comment = _canon_comment_text(comment)
-    return pre + comment + term
+    pre = leading_ws(eol) if opening else " " * options.eol_comment_spaces
+    return pre + _canon_comment_text(eol, options) + term
 
 
 # ---------------------------------------------------------------------------
@@ -448,16 +439,11 @@ def _canon_gap(
     if "#" not in text:
         return nl
     gap = Gap(text)
-    # Only a comma on its own row can contribute a second EOL comment.
-    eol = gap.take_comment(nl) if gap.comma_row else gap.head
+    eol, second = gap.comment_rows
+    above = second + gap.above
     row = _canon_eol(eol, nl, options, opening=opening)
-    above = gap.above
     if "#" in above:
-        row += _canon_trivia_text(
-            retarget_newlines(above, nl),
-            comments=options.normalize_comments,
-            comment_indent=item_indent,
-        )
+        row += _canon_trivia_text(above, nl, options, item_indent)
     return row
 
 
@@ -638,9 +624,7 @@ def format_document_trailing(
     cleanup as :func:`_canon_trivia_text`. The preamble/epilogue split
     is unaffected.
     """
-    return _canon_trivia_text(
-        retarget_newlines(trailing, nl), comments=options.normalize_comments
-    )
+    return _canon_trivia_text(trailing, nl, options)
 
 
 __all__ = [

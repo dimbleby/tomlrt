@@ -46,14 +46,13 @@ def comma_end(text: str) -> int:
     return m.end() if m is not None else 0
 
 
-def _row_comment(row: str) -> str:
-    """The comment ending ``row``, with the space before it."""
-    pre, comment, _term = split_line(row[comma_end(row) :])
-    return pre + comment if comment else ""
-
-
 def _with_comment(row: str, comment: str) -> str:
     return row[: comma_end(row)] + comment + split_line(row)[2]
+
+
+def _comment_suffix(row: str) -> str:
+    """A comment and the space before it, without the comma or newline."""
+    return row[comma_end(row) :].rstrip("\r\n")
 
 
 class Gap:
@@ -72,7 +71,7 @@ class Gap:
         """The row of a comma that shares it with neither item, and the lines above."""
         self.lower = text[first:last]
         """Lines directly above the right item."""
-        if self.lower and (end := comma_end(self.lower)):
+        if "," in self.lower and (end := comma_end(self.lower)):
             middle = self.lower
             start = middle.rfind("\n", 0, end) + 1
             stop = middle.find("\n", end) + 1
@@ -103,15 +102,10 @@ class Gap:
             self.upper = ""
         self.lower = above[len(self.upper) :]
 
-    @property
-    def comment(self) -> str:
-        """The left item's end-of-line comment, else the one after its comma."""
-        return _row_comment(self.head) or _row_comment(self.comma_row)
-
     def set_comment(
         self, comment: str, nl: str = "", indent: Callable[[], str] = str
     ) -> None:
-        """Replace :attr:`comment`, if only with nothing."""
+        """Replace the first EOL comment, if only with nothing."""
         if comment:
             self._break_row(nl, indent)
         if "#" in self.comma_row and "#" not in self.head:
@@ -119,17 +113,39 @@ class Gap:
         elif comment or "#" in self.head:
             self.head = _with_comment(self.head, comment)
 
-    def take_comment(self, nl: str) -> str:
-        """Remove and return the left item's comment.
+    @property
+    def comment_rows(self) -> tuple[str, str]:
+        """The left item's first and second commented rows, empty if absent."""
+        head = self.head if "#" in self.head else ""
+        comma = self.comma_row if "#" in self.comma_row else ""
+        return (head, comma) if head else (comma, "")
 
-        If a lone comma has one too, that joins the lines above the right item.
-        """
-        comment = self.comment
-        self.set_comment("")
-        if second := self.comment.lstrip():
-            self.set_comment("")
-            self.set_above(leading_ws(self.comma_row) + second + nl + self.above)
-        return comment
+    def set_comment_rows(
+        self,
+        rows: tuple[str, str],
+        nl: str,
+        indent: Callable[[], str] = str,
+        *,
+        reordering: bool = False,
+    ) -> None:
+        """Keep both rows of a surviving item. A reorder keeps positional layout."""
+        first, second = rows
+        if second:
+            self._break_row(nl, indent)
+            if reordering:
+                first = _comment_suffix(first) + split_line(self.head)[2]
+                if self.comma_row:
+                    second = _with_comment(self.comma_row, _comment_suffix(second))
+            self.set_left_rows(first, second)
+            return
+        if "#" in self.head and "#" in self.comma_row:
+            self.comma_row = _with_comment(self.comma_row, "")
+        self.set_comment(_comment_suffix(first), nl, indent)
+
+    def set_left_rows(self, head: str, comma_row: str) -> None:
+        """Take the left item's rows, keeping the next item in its column."""
+        self.head, self.comma_row = head, comma_row
+        self.tail = self.tail.replace(",", " ")
 
     def _break_row(self, nl: str, indent: Callable[[], str]) -> None:
         """Give the right item a row of its own."""
@@ -140,7 +156,7 @@ class Gap:
 
 def get_gap(cv: CommaValue[_CV_ItemT], i: int) -> Gap:
     """The gap before item ``i``, or before the closing bracket."""
-    return Gap(cv.items[i - 1].gap if i else cv.opening)
+    return Gap(cv.gap_before(i))
 
 
 def set_gap(cv: CommaValue[_CV_ItemT], i: int, gap: Gap) -> None:
@@ -219,7 +235,8 @@ def _separate(before: Gap, after: Gap, nl: str, indent: Callable[[], str]) -> No
         before.head, after.head = after.head, before.head
         before.comma_row, after.comma_row = after.comma_row, before.comma_row
     else:
-        before.set_comment(after.take_comment(nl), nl, indent)
+        before.set_comment_rows(after.comment_rows, nl, indent)
+        after.set_comment_rows(("", ""), nl)
 
 
 def splice_in(
@@ -296,18 +313,16 @@ def _close_up(left: Gap, right: Gap, *, closing: bool, nl: str) -> Gap:
         # The next item takes the removed one's place on its row.
         left.set_above("")
         return left
-    comma = comma_end(right.tail)
-    if left.comma_is_left and (right.comma_is_left or (comma and not closing)):
+    if left.comma_is_left and (
+        right.comma_is_left or (not closing and "," in right.tail)
+    ):
         above = right.above
-        right.head, right.comma_row = left.head, left.comma_row
+        right.set_left_rows(left.head, left.comma_row)
         right.upper, right.lower = "", above
-        if comma:
-            # Keep what follows the comma in its column.
-            right.tail = right.tail[: comma - 1] + " " + right.tail[comma:]
     else:
         right.head = _with_comment(right.head, "")
         right.comma_row = _with_comment(right.comma_row, "")
-        right.set_comment(left.comment, nl)
+        right.set_comment_rows(left.comment_rows, nl)
     return right
 
 
@@ -352,7 +367,7 @@ def reorder_owned(
         return gaps[i]
 
     # Raw gaps stay at their positions. Only comments follow the moving items.
-    comments: dict[_CV_ItemT, str] = {}
+    comments: dict[_CV_ItemT, tuple[str, str]] = {}
     aboves: dict[_CV_ItemT, str] = {}
     moves: list[tuple[int, _CV_ItemT, str]] = []
     for pos, incoming in zip(owned_positions, new_owned, strict=True):
@@ -360,17 +375,17 @@ def reorder_owned(
         if item is incoming:
             continue
         moves.append((pos, incoming, item.gap))
-        if "#" in item.gap and (comment := gap_at(pos + 1).comment):
-            comments[item] = comment
-        before = items[pos - 1].gap if pos else cv.opening
-        if "#" in before and "#" in (above := gap_at(pos).above):
+        if "#" in item.gap and any(rows := gap_at(pos + 1).comment_rows):
+            comments[item] = rows
+        if "#" in cv.gap_before(pos) and "#" in (above := gap_at(pos).above):
             aboves[item] = above
 
     if comments or aboves:
         indent = cache(partial(_value_indent, cv))
         for pos, item, _ in moves:
             if items[pos] in comments or item in comments:
-                gap_at(pos + 1).set_comment(comments.get(item, ""), nl, indent)
+                rows = comments.get(item, ("", ""))
+                gap_at(pos + 1).set_comment_rows(rows, nl, indent, reordering=True)
             if items[pos] in aboves:
                 gap_at(pos).set_above(aboves.get(item, ""), nl, indent)
             elif item in aboves:

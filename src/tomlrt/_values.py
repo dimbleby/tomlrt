@@ -272,6 +272,10 @@ class CommaValue(Generic[_ItemT]):
         else:
             self.opening = ""
 
+    def gap_before(self, i: int) -> str:
+        """The text before item ``i``, or before the closing bracket."""
+        return self.items[i - 1].gap if i else self.opening
+
     def is_multiline(self) -> bool:
         """Whether this value's own trivia contains a row break.
 
