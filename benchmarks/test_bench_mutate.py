@@ -437,6 +437,18 @@ def test_insert_inline_array_slice(benchmark: BenchmarkFixture) -> None:
     benchmark.pedantic(work, setup=_parsed(_inline_array(size)), rounds=20)
 
 
+def test_reverse_sparsely_commented_array(benchmark: BenchmarkFixture) -> None:
+    def work(doc: Document) -> None:
+        doc.array("items").reverse()
+
+    src = (
+        "items = [\n  0, # first\n"
+        + "".join(f"  {i},\n" for i in range(1, 2000))
+        + "]\n"
+    )
+    benchmark.pedantic(work, setup=_parsed(src), rounds=10)
+
+
 def test_expand_inline_array_to_multiline(benchmark: BenchmarkFixture) -> None:
     """Expanding is not idempotent to time: the source must start flush."""
     size = 16_000
