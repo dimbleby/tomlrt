@@ -2048,20 +2048,24 @@ def _insert_entry_header(aot: AoT, header: StructuralHeaderSlot, index: int) -> 
 
 
 def _vacate_entry(
-    aot: AoT, index: int, body: Mapping[str, TomlInput], *, reused: bool
+    aot: AoT, index: int, body: Mapping[str, TomlInput], reused: set[int]
 ) -> None:
     """Hold an entry's place with an empty table, for ``body`` to replace.
 
     The new header keeps the old one's spelling, and its comments unless
-    ``body`` brings its own. A ``reused`` entry brings its whole header, as
-    the old one may be moving elsewhere with those comments.
+    ``body`` brings its own. An entry in ``reused`` takes its comments to
+    wherever it is going.
     """
     doc = aot._attached_doc  # noqa: SLF001
-    old = aot[index]._header  # noqa: SLF001
+    previous = aot[index]
+    old = previous._header  # noqa: SLF001
     assert old is not None
     own = body._header if isinstance(body, _container.Container) else None  # noqa: SLF001
-    header = own.clone() if reused and own is not None else old.clone()
+    header = own.clone() if own is not None and id(body) in reused else old.clone()
     header.leading = _leading_at(header, old)
+    if id(body) not in reused and id(previous) in reused:
+        header.leading = _with_leading_comment_block(header.leading, "")
+        header.eol = split_line(header.eol)[2]
     ensure_terminator(header, doc._newline)  # noqa: SLF001
     incoming = _declaration_comments(own, nl=doc._newline)  # noqa: SLF001
     if any(incoming):
@@ -2091,10 +2095,9 @@ def assign_aot_entries(
         _body_indent(aot[min(indices.start, len(aot) - 1)]) if added and aot else None
     )
     departing = [aot[i] for i in sorted([*(i for _, i in changed), *removed])]
-    departing_ids = {id(entry) for entry in departing}
+    reused = {id(entry) for entry in departing} & {id(body) for body in bodies}
     for offset, index in changed:
-        body = bodies[offset]
-        _vacate_entry(aot, index, body, reused=id(body) in departing_ids)
+        _vacate_entry(aot, index, bodies[offset], reused)
     _orphan_aot_entries(aot, departing)
     if removed:
         list.__delitem__(aot, slice(removed.start, removed.stop))
