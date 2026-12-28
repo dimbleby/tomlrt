@@ -104,7 +104,7 @@ def test_iterate_root_comments_over_nested_sections(
         for key in comments:
             raise AssertionError(key)
 
-    benchmark(work)
+    benchmark.pedantic(work, rounds=100, iterations=1_000)
 
 
 def test_parse_update_render_pyproject(
