@@ -84,9 +84,11 @@ are not copied.
 ## Independent copies
 
 Use `copy.copy(table)` or `copy.deepcopy(table)` for an independent copy that
-retains comments and formatting. Both copy nested values too, and work on
-documents and arrays as well. In contrast, `table.copy()` and `array.copy()`
-make ordinary shallow dictionary and list copies.
+retains comments and formatting. Both copy nested tables and arrays too, and
+work on documents and arrays as well. Only `deepcopy` also copies the strings,
+numbers and dates inside, which matters only for types of your own that can
+change. In contrast, `table.copy()` and `array.copy()` make ordinary shallow
+dictionary and list copies.
 
 ## Removing values
 

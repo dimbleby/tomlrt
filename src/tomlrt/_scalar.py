@@ -6,9 +6,9 @@ layer.
 
 from __future__ import annotations
 
-import math
-from datetime import date, datetime, time, timedelta
-from typing import TYPE_CHECKING, Final
+import copy
+from datetime import UTC, date, datetime, time, timedelta
+from typing import TYPE_CHECKING, Any, Final
 
 if TYPE_CHECKING:
     import sys
@@ -30,6 +30,16 @@ PLAIN_SCALARS: Final = (int, float, str)
 CHECKED_SCALARS: Final = (date, time)
 SCALAR_TYPES: Final = PLAIN_SCALARS + CHECKED_SCALARS
 
+ATOMIC_TYPES: Final = frozenset((str, int, float, bool, date))
+"""Exact types that cannot change, which a deep copy can share."""
+
+
+def deepcopy_payload(v: Any, memo: dict[int, object]) -> Any:
+    """`copy.deepcopy`, except that the common dates and times are shared."""
+    if type(v) in {datetime, time} and (v.tzinfo is None or v.tzinfo is UTC):
+        return v
+    return copy.deepcopy(v, memo)
+
 
 def is_scalar(v: object) -> TypeIs[Scalar]:
     """True iff ``v`` is a TOML scalar (and not an array / table)."""
@@ -37,17 +47,25 @@ def is_scalar(v: object) -> TypeIs[Scalar]:
 
 
 def coerce_scalar(v: Scalar) -> ScalarValue:
-    """Coerce a Python scalar to a fresh `ScalarValue` with a default lexeme."""
+    """Coerce a Python scalar to a fresh `ScalarValue` with a default lexeme.
+
+    The node keeps ``v`` itself. Its text comes from the built-in type's
+    own methods: an enum or other subclass may print as something else.
+    """
     if isinstance(v, bool):
         return ScalarValue("true" if v else "false", v)
     if isinstance(v, int):
-        return ScalarValue(str(v), v)
+        return ScalarValue(int.__repr__(v), v)
     if isinstance(v, float):
-        return ScalarValue(float_lexeme(v), v)
+        return ScalarValue(float.__repr__(v), v)
     if isinstance(v, str):
         return ScalarValue(basic_string_lexeme(v), v)
     validate_scalar(v)
-    return ScalarValue(v.isoformat(), v)
+    if isinstance(v, datetime):
+        return ScalarValue(datetime.isoformat(v), v)
+    if isinstance(v, date):
+        return ScalarValue(date.isoformat(v), v)
+    return ScalarValue(time.isoformat(v), v)
 
 
 def validate_scalar(v: Scalar) -> None:
@@ -61,22 +79,13 @@ def validate_scalar(v: Scalar) -> None:
 
 def _check_toml_offset(v: datetime) -> None:
     """Raise if ``v.tzinfo`` isn't representable as TOML's whole-minute offset."""
-    offset = v.utcoffset()
+    offset = datetime.utcoffset(v)
     if offset is not None and offset % timedelta(minutes=1):
         msg = (
             f"cannot represent {v!r} in TOML: timezone offset {offset} is not "
             "a whole number of minutes"
         )
         raise ValueError(msg)
-
-
-def float_lexeme(v: float) -> str:
-    if math.isnan(v):
-        return "nan"
-    if math.isinf(v):
-        return "-inf" if v < 0 else "inf"
-    # repr() of finite floats includes a TOML-accepted fraction or exponent.
-    return repr(v)
 
 
 _STRING_ESCAPES: dict[int, str] = {
@@ -90,4 +99,4 @@ _STRING_ESCAPES: dict[int, str] = {
 
 
 def basic_string_lexeme(v: str) -> str:
-    return f'"{v.translate(_STRING_ESCAPES)}"'
+    return f'"{str.translate(v, _STRING_ESCAPES)}"'

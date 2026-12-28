@@ -111,11 +111,12 @@ them. Read roughly in this order:
   reads and writes through, or `None` when detached) and `_inline`
   (whether the view is an inline value), plus the `_view_children`
   hook for descent and the `is_inline_value` and
-  `is_structural` predicates over `_inline`. It also owns the copy protocol: `__deepcopy__`
-  delegates to `__copy__` — copying a view is always deep — and the
-  `__copy__` stub makes a subclass that forgets to implement it raise
-  rather than silently fall back to `dict` / `list` copying, which
-  would drag the whole source document along. It imports nothing, so a
+  `is_structural` predicates over `_inline`. It also owns the copy
+  protocol. `__copy__` copies every nested view but shares scalars;
+  `__deepcopy__` then copies those too. The `__copy__` stub makes a
+  subclass that forgets to implement it raise rather than silently fall
+  back to `dict` / `list` copying, which would drag the whole source
+  document along. It imports nothing, so a
   traversal in `_layout_ops` can recognise and walk a view without a
   deferred import of the three concrete classes.
 - **`_paths.py`** — key-path argument parsing and validation
@@ -155,9 +156,11 @@ them. Read roughly in this order:
   `InlineTableEntry` at the type level.
   Nodes emit through class-specific `render_into` methods into one shared
   fragment buffer, joined once per outer value rather than at every depth.
-  Comma records copy their fields explicitly in `__deepcopy__`, avoiding
-  per-field reflection. Keep these methods in sync with their slots and
-  register each clone in the memo before copying children.
+  Values and slots copy themselves with `clone()`; keep it in sync with
+  their fields. Scalar nodes are immutable, so clones share them, along
+  with the Python value inside: a user's scalar is kept as given, never
+  converted. Only `copy.deepcopy()`, `to_dict()` and `to_list()` copy it,
+  once their result is otherwise complete.
   `InlineTableValue` indexes keys directly to entries. Entry order labels
   locate their positions without renumbering on deletion. File appended
   entries through `record_entry`; copying, reordering and key rebasing

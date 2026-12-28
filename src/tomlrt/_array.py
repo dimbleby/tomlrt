@@ -12,8 +12,6 @@ if sys.version_info >= (3, 12):
 else:  # pragma: no cover -- backport for Python < 3.12
     from typing_extensions import override
 
-from copy import deepcopy
-
 from tomlrt import _container, _layout_ops
 from tomlrt._array_comments import _ArrayAdapter
 from tomlrt._comma_comments import (
@@ -36,12 +34,13 @@ from tomlrt._format import (
     set_comma_value_multiline,
 )
 from tomlrt._list_ops import replace_range, replacement_indices
+from tomlrt._scalar import ATOMIC_TYPES, deepcopy_payload
 from tomlrt._typecheck import _require_mapping, _validate_mapping
 from tomlrt._values import (
     ArrayItem,
     ArrayValue,
 )
-from tomlrt._view import _ViewBase
+from tomlrt._view import View, _ViewBase
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -138,16 +137,27 @@ class Array(_ViewBase, list[Any]):
 
     def to_list(self) -> list[Any]:
         """Return a deep copy as a plain Python list."""
-        out = _container._to_python(self)  # noqa: SLF001
+        out = _container._to_python(self, {})  # noqa: SLF001
         assert isinstance(out, list)
         return out
 
     @override
     def __copy__(self) -> Array:
-        _container._validate_input(self, inline_only=True)  # noqa: SLF001
         cloned = _container._copy_input(self)  # noqa: SLF001
         assert isinstance(cloned, Array)
         return cloned
+
+    @override
+    def _deepcopy_scalars(self, memo: dict[int, object]) -> None:
+        for i, child in enumerate(self):
+            if type(child) in ATOMIC_TYPES:
+                continue
+            if isinstance(child, View):
+                child._deepcopy_scalars(memo)  # noqa: SLF001
+                continue
+            new = deepcopy_payload(child, memo)
+            list.__setitem__(self, i, new)
+            _container._replace_payload(self._value.items[i], new)  # noqa: SLF001
 
     def array(self, index: SupportsIndex) -> Array:
         """Return ``self[index]`` typed as a nested `Array`."""
@@ -465,7 +475,7 @@ class Array(_ViewBase, list[Any]):
         def copies() -> Iterator[tuple[Value, DecodedValue]]:
             for _ in range(n - 1):
                 for src in src_items:
-                    cst = deepcopy(src.value)
+                    cst = src.value.clone()
                     yield cst, _decode_value(cst, self._layout_root, self)
 
         self._extend_prepared(copies())
@@ -556,7 +566,7 @@ class AoT(_ViewBase, list["Table"]):
 
     def to_list(self) -> list[dict[str, Any]]:
         """Return a deep copy as a list of plain Python dictionaries."""
-        out = _container._to_python(self)  # noqa: SLF001
+        out = _container._to_python(self, {})  # noqa: SLF001
         assert isinstance(out, list)
         return out
 
@@ -566,6 +576,11 @@ class AoT(_ViewBase, list["Table"]):
         cloned = _container._copy_input(self)  # noqa: SLF001
         assert isinstance(cloned, AoT)
         return cloned
+
+    @override
+    def _deepcopy_scalars(self, memo: dict[int, object]) -> None:
+        for entry in self:
+            entry._deepcopy_scalars(memo)  # noqa: SLF001
 
     def add(self, entry: Mapping[str, TomlInput] | None = None) -> Table:
         """Append a table and return it.

@@ -10,6 +10,7 @@ import sys
 from collections.abc import Mapping
 from copy import copy
 from datetime import UTC, date, datetime, time, timedelta, timezone
+from enum import Enum, IntEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -1703,3 +1704,125 @@ def test_dumps_a_popped_subtree_wrapped_in_plain_mappings() -> None:
         y = 2  # eol
         """)
     assert orphan.to_dict() == {"x": 1, "sub": {"y": 2}}
+
+
+class _Level(IntEnum):
+    HIGH = 3
+
+
+class _Colour(int, Enum):
+    RED = 1
+
+
+class _Name(str, Enum):  # noqa: UP042 -- a StrEnum formats as its value
+    KEY = "key"
+
+
+class _Text(str):
+    __slots__ = ()
+
+    @override
+    def translate(self, table: Any) -> str:
+        return "overridden"
+
+
+class _Real(float):
+    @override
+    def __repr__(self) -> str:
+        return "overridden"
+
+
+class _Day(date):
+    @override
+    def isoformat(self) -> str:
+        return "overridden"
+
+
+class _Clock(time):
+    @override
+    def isoformat(self, *_args: Any, **_kwargs: Any) -> str:
+        return "overridden"
+
+
+class _Moment(datetime):
+    @override
+    def isoformat(self, *_args: Any, **_kwargs: Any) -> str:
+        return "overridden"
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        (_Level.HIGH, "3"),
+        (_Colour.RED, "1"),
+        (_Text("a\tb"), r'"a\tb"'),
+        (_Real(1.5), "1.5"),
+        (_Real("-inf"), "-inf"),
+        (_Day(2020, 1, 2), "2020-01-02"),
+        (_Clock(3, 4, 5, 6), "03:04:05.000006"),
+        (_Moment(2020, 1, 2, tzinfo=UTC), "2020-01-02T00:00:00+00:00"),
+    ],
+    ids=[
+        "int-enum",
+        "mixed-enum",
+        "str",
+        "float",
+        "infinity",
+        "date",
+        "time",
+        "datetime",
+    ],
+)
+def test_scalar_subclasses_are_kept_and_written_as_their_underlying_value(
+    value: Any, text: str
+) -> None:
+    contents = {"k": value, "xs": [value], "t": Table.inline({"k": value})}
+    assigned, updated = Document(), Document()
+    assigned["s"] = Table.section(contents)
+    updated["s"] = Table.section({"k": 0, "xs": [0], "t": Table.inline({"k": 0})})
+    section = updated.table("s")
+    section["k"] = section.array("xs")[0] = section.table("t")["k"] = value
+    expected = td("""
+        [s]
+        k = SCALAR
+        xs = [SCALAR]
+        t = { k = SCALAR }
+        """).replace("SCALAR", text)
+    for doc in (Document({"s": contents}), assigned, updated, copy(assigned)):
+        assert tomlrt.dumps(doc) == expected
+        assert reparses(expected) == doc.to_dict()
+        section = doc.table("s")
+        assert section["k"] is value
+        assert section.array("xs")[0] is value
+        assert section.table("t")["k"] is value
+        assert type(doc.to_dict()["s"]["k"]) is type(value)
+
+
+def test_string_subclass_keys_are_written_as_their_contents() -> None:
+    name = _Name.KEY
+    contents = {name: 1, "t": {name: {name: 2}}, "i": Table.inline({name: 3})}
+    assigned = Document()
+    assigned[name] = 1
+    assigned["i"] = Table.inline({name: 3})
+    assigned["t"] = Table.section({name: Table.section({name: 2})})
+    for doc in (Document(contents), assigned):
+        assert tomlrt.dumps(doc) == td("""
+            key = 1
+            i = { key = 3 }
+
+            [t.key]
+            key = 2
+            """)
+        assert reparses(tomlrt.dumps(doc)) == doc.to_dict()
+
+
+def test_an_overridden_utcoffset_does_not_change_the_offset_written() -> None:
+    class Moment(datetime):
+        @override
+        def utcoffset(self) -> timedelta:
+            return timedelta(0)
+
+    doc = Document()
+    with pytest.raises(ValueError, match="whole number of minutes"):
+        doc["at"] = Moment(2020, 1, 1, tzinfo=timezone(timedelta(seconds=30)))
+    assert tomlrt.dumps(doc) == ""

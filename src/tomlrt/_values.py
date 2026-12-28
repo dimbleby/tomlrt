@@ -11,11 +11,10 @@ at import time. Fieldless leaves inherit their storage and constructors.
 from __future__ import annotations
 
 import bisect
-import copy
 import operator
 import re
 import sys
-from datetime import UTC, date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time
 from typing import TYPE_CHECKING, ClassVar, Generic, TypeVar
 
 if sys.version_info >= (3, 12):
@@ -26,50 +25,10 @@ else:  # pragma: no cover -- backport for Python < 3.12
 from tomlrt._trivia import retarget_newlines
 
 if TYPE_CHECKING:
-    from datetime import tzinfo
-    from typing import Self, TypeGuard
+    from typing import Self
 
 
 Scalar = bool | int | float | str | datetime | date | time
-
-
-def _tzinfo_is_shareable(tz: tzinfo | None) -> bool:
-    """Whether a ``tzinfo`` reaches no mutable state.
-
-    `timezone` retains the exact offset and name objects it was built
-    from, so a `timedelta` or `str` subclass carrying attributes of its
-    own makes an otherwise-immutable instance reachable-mutable.
-    Everything the parser produces -- naive, ``timezone.utc``, or
-    ``timezone(timedelta(...))`` -- passes.
-    """
-    if tz is None or tz is UTC:
-        # Redundant with the checks below, but a naive or UTC value is
-        # much the commonest shape and answering it costs a third.
-        return True
-    return (
-        type(tz) is timezone
-        and type(tz.utcoffset(None)) is timedelta
-        and type(tz.tzname(None)) is str
-    )
-
-
-def is_shareable_scalar(value: object) -> TypeGuard[Scalar]:
-    """Whether a Python scalar is known to be transitively immutable.
-
-    Exact types only: a subclass may carry mutable attributes of its
-    own, so it is copied rather than shared. A temporal value has to
-    reach nothing mutable through its ``tzinfo`` either.
-
-    Identity comparisons, not a set of types: membership would hash the
-    class and compare it with ``==``, so the answer would come from
-    whatever its metaclass says.
-    """
-    kind = type(value)
-    if kind is str or kind is int or kind is float or kind is bool or kind is date:
-        return True
-    if type(value) is datetime or type(value) is time:
-        return _tzinfo_is_shareable(value.tzinfo)
-    return False
 
 
 class ScalarValue:
@@ -78,6 +37,9 @@ class ScalarValue:
     Every scalar re-emits verbatim from the ``lexeme`` it was parsed
     from -- quotes, radix prefix, digit separators, and case all
     included.
+
+    Never written in place: a mutation gives the owner a fresh node, so
+    copies share this one, and the ``value`` its user supplied.
     """
 
     __slots__ = ("lexeme", "value")
@@ -90,35 +52,11 @@ class ScalarValue:
         return self.lexeme
 
     def render_into(self, out: list[str]) -> None:
-        # Honor formatting hooks on lexeme subclasses.
-        out.append(f"{self.lexeme}")
+        out.append(self.lexeme)
 
-    @property
-    def is_shareable(self) -> bool:
-        """Whether both fields are known to be transitively immutable.
-
-        A shareable node is handed to a copy rather than cloned, so the
-        two documents then hold the same object. That is sound only
-        because a published scalar node is never written in place: a
-        mutation rebinds its owner's ``value`` to a fresh node instead.
-        The only writer of these fields after construction is
-        `_copy_payloads`, on a clone that has not been published.
-        """
-        return type(self.lexeme) is str and is_shareable_scalar(self.value)
-
-    def __deepcopy__(self, memo: dict[int, object]) -> Self:
-        """Share atomic data; copy mutable payloads and subclasses safely."""
-        if self.is_shareable:
-            return self
-        new = type(self)(self.lexeme, self.value)
-        memo[id(self)] = new
-        new._copy_payloads(memo)  # noqa: SLF001
-        return new
-
-    def _copy_payloads(self, memo: dict[int, object]) -> None:
-        """Isolate the fields of a fresh, unpublished scalar node."""
-        self.lexeme = copy.deepcopy(self.lexeme, memo)
-        self.value = copy.deepcopy(self.value, memo)
+    def clone(self) -> Self:
+        """The node itself, being immutable."""
+        return self
 
 
 # ---------------------------------------------------------------------------
@@ -166,16 +104,20 @@ _RE_BARE_KEY_FULL = re.compile(r"\A[A-Za-z0-9_\-]+\Z")
 
 
 def make_keyparts(path: tuple[str, ...]) -> tuple[str, ...]:
-    """Spell a path, sharing it when no component needs quoting."""
+    """Spell a path, sharing it when every component is its own spelling."""
     parts: list[str] = []
-    quoted = False
+    shared = True
     for name in path:
-        if _RE_BARE_KEY_FULL.match(name):
+        if not _RE_BARE_KEY_FULL.match(name):
+            parts.append(quote_basic_key(name))
+            shared = False
+        elif type(name) is str:
             parts.append(name)
         else:
-            parts.append(quote_basic_key(name))
-            quoted = True
-    return tuple(parts) if quoted else path
+            # A subclass, such as an enum, may format as something else.
+            parts.append(str.__str__(name))
+            shared = False
+    return path if shared else tuple(parts)
 
 
 def render_dotted(parts: tuple[str, ...], seps: tuple[str, ...]) -> str:
@@ -206,12 +148,9 @@ class CommaItem:
         self.value = value
         self.gap = gap
 
-    def __deepcopy__(self, memo: dict[int, object]) -> Self:
-        new = object.__new__(type(self))
-        memo[id(self)] = new
-        new.value = copy.deepcopy(self.value, memo)
-        new.gap = self.gap
-        return new
+    def clone(self) -> Self:
+        """An independent copy of the item and its payload."""
+        return type(self)(self.value.clone(), self.gap)
 
     def render_into(self, out: list[str]) -> None:
         self.value.render_into(out)
@@ -258,15 +197,16 @@ class InlineTableEntry(CommaItem):
         self._order = 0
 
     @override
-    def __deepcopy__(self, memo: dict[int, object]) -> Self:
-        new = super().__deepcopy__(memo)
-        new.key_parts = self.key_parts
-        new.key_path = self.key_path
-        new.key_seps = self.key_seps
-        new.post_eq = self.post_eq
-        new.pre_eq = self.pre_eq
-        new._order = self._order  # noqa: SLF001
-        return new
+    def clone(self) -> Self:
+        return type(self)(
+            self.value.clone(),
+            self.key_parts,
+            self.key_seps,
+            self.key_path,
+            self.pre_eq,
+            self.post_eq,
+            self.gap,
+        )
 
     @override
     def render_into(self, out: list[str]) -> None:
@@ -314,13 +254,9 @@ class CommaValue(Generic[_ItemT]):
         self.opening = opening
         self._ml_cache = None
 
-    def __deepcopy__(self, memo: dict[int, object]) -> Self:
-        new = object.__new__(type(self))
-        memo[id(self)] = new
-        new._ml_cache = self._ml_cache
-        new.opening = self.opening
-        new.items = copy.deepcopy(self.items, memo)
-        return new
+    def clone(self) -> Self:
+        """An independent copy of the value and everything in it."""
+        return type(self)([item.clone() for item in self.items], self.opening)
 
     def render(self) -> str:
         out: list[str] = []
@@ -410,12 +346,6 @@ class InlineTableValue(CommaValue[InlineTableEntry]):
         self.opening = opening
         self._ml_cache = None
         self.reindex()
-
-    @override
-    def __deepcopy__(self, memo: dict[int, object]) -> Self:
-        new = super().__deepcopy__(memo)
-        new.reindex()
-        return new
 
     def find_entry(self, path: tuple[str, ...]) -> tuple[int, InlineTableEntry] | None:
         """Resolve a key and locate its entry in physical order."""
