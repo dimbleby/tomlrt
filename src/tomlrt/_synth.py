@@ -317,21 +317,13 @@ def _inline_value(
         retarget_value_newlines(own, nl)
         return own
     if isinstance(v, list):
-        array = ArrayValue()
-        last = len(v) - 1
-        for i, sub in enumerate(v):
-            array.items.append(
-                ArrayItem(
-                    _inline_value(sub, nl),
-                    ", " if i != last else "",
-                )
-            )
-        return array
-    if isinstance(v, Mapping):
+        value: ArrayValue | InlineTableValue = ArrayValue(
+            [ArrayItem(_inline_value(sub, nl), ", ") for sub in v]
+        )
+    elif isinstance(v, Mapping):
         items = [(_validate_key(raw_key), sub) for raw_key, sub in _mapping_items(v)]
         entries: list[InlineTableEntry] = []
-        last = len(items) - 1
-        for i, (child_key, sub) in enumerate(items):
+        for child_key, sub in items:
             key_path = (child_key,)
             entries.append(
                 InlineTableEntry(
@@ -341,12 +333,14 @@ def _inline_value(
                     key_path,
                     " ",
                     " ",
-                    ", " if i != last else " ",
+                    ", ",
                 )
             )
-        pad = InlineTableValue._single_line_pad if items else ""  # noqa: SLF001
-        return InlineTableValue(entries, pad)
-    raise TypeError(_unrepresentable_message(v, key))
+        value = InlineTableValue(entries)
+    else:
+        raise TypeError(_unrepresentable_message(v, key))
+    value.end_single_line()
+    return value
 
 
 # ---------------------------------------------------------------------------

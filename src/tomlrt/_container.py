@@ -1719,8 +1719,7 @@ def _populate_inline_table(
     table._inline = True  # noqa: SLF001
     table._value = val  # noqa: SLF001
 
-    last = len(items) - 1
-    for i, (k, sub) in enumerate(items):
+    for k, sub in items:
         sub_cst, sub_dec = _synth_value(sub, layout_root, table, k)
         key_path = (k,)
         entry = InlineTableEntry(
@@ -1730,13 +1729,12 @@ def _populate_inline_table(
             key_path,
             " ",
             " ",
-            ", " if i != last else " ",
+            ", ",
         )
         val.items.append(entry)
         val.record_entry(entry)
         dict.__setitem__(table, k, sub_dec)
-    if items:
-        val.opening = val._single_line_pad  # noqa: SLF001
+    val.end_single_line()
     return val, table
 
 
@@ -1751,12 +1749,11 @@ def _fill_inline_array(
     out with canonical single-line spacing.
     """
     val = arr._value  # noqa: SLF001
-    last = len(items) - 1
-    for i, sub in enumerate(items):
+    for sub in items:
         sub_cst, sub_dec = _synth_value(sub, layout_root, arr)
-        item = ArrayItem(sub_cst, ", " if i != last else "")
-        val.items.append(item)
+        val.items.append(ArrayItem(sub_cst, ", "))
         list.append(arr, sub_dec)
+    val.end_single_line()
 
 
 __all__ = ["AoT", "Array", "Container", "Document", "Table", "TomlInput"]
