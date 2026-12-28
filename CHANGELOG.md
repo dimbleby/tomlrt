@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Deleting an array slice now calls `__index__` only once per bound or step,
+  so the array and its rendered TOML cannot disagree if the result changes.
 - Editing an array or inline table no longer loses or misplaces the second
   comment when an item and its comma each have a comment.
 - `doc.update(...)` now adds a table that you removed from a document, rather

@@ -300,15 +300,13 @@ class CommaValue(Generic[_ItemT]):
             return True
         return any(needle in item.gap for item in self.items)
 
-    def reset_multiline_cache(self) -> None:
-        """Drop the memoised `is_multiline` result so it recomputes.
+    def items_removed(self) -> None:
+        """Deletion can remove the last newline, but cannot introduce one."""
+        if self._ml_cache:
+            self._ml_cache = None
 
-        Call after any mutation that can change the multi-line shape:
-        item removal (the removed item may carry the sole newline, or
-        emptying may collapse the bracket pads), or the explicit
-        single<->multi toggle. Append / insert / sort / reorder preserve
-        the shape and deliberately leave the cache alone.
-        """
+    def reset_multiline_cache(self) -> None:
+        """Forget the previous shape after an explicit single/multiline toggle."""
         self._ml_cache = None
 
 

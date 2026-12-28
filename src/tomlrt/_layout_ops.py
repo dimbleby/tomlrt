@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, TypeGuard
 from tomlrt import _array, _container
 from tomlrt._comment_text import _split_preamble
 from tomlrt._kind import _Kind
-from tomlrt._list_ops import delete_runs, index_runs, replacement_indices
+from tomlrt._list_ops import replacement_indices
 from tomlrt._slots import (
     KVSlot,
     StructuralHeaderSlot,
@@ -871,8 +871,16 @@ def retarget_views(root: View, doc: Document | None) -> None:
             pending.pop()
 
 
-def _detach_displaced_inline(root: Container | Array) -> None:
-    """Free CST components, keeping the bindings inside each component intact."""
+def reset_displaced_views(root: object) -> None:
+    """Detach an inline root removed from its current materialised owner.
+
+    A CST-owning root becomes adoptable while keeping its descendants
+    bound to their existing occurrences. A CST-less dotted navigator
+    becomes a factory and frees each child CST component independently.
+    """
+    if not isinstance(root, View):
+        return
+    assert is_inline_value(root), "structural views are orphaned with their slots"
     pending: list[Container | Array] = [root]
     while pending:
         current = pending.pop()
@@ -883,18 +891,6 @@ def _detach_displaced_inline(root: Container | Array) -> None:
             current._layout_root = None  # noqa: SLF001
             children = current._view_children()  # noqa: SLF001
             pending.extend(child for child in children if is_inline_value(child))
-
-
-def reset_displaced_views(*vals: object) -> None:
-    """Detach inline roots removed from their current materialised owner.
-
-    A CST-owning root becomes adoptable while keeping its descendants
-    bound to their existing occurrences. A CST-less dotted navigator
-    becomes a factory and frees each child CST component independently.
-    """
-    for val in vals:
-        if is_inline_value(val):
-            _detach_displaced_inline(val)
 
 
 # ---------------------------------------------------------------------------
@@ -1893,15 +1889,13 @@ def _aot_append_anchor(aot: AoT) -> Slot | None:
     return _child_header_anchor(parent)
 
 
-def remove_aot_entries(aot: AoT, indices: Iterable[int]) -> list[Table]:
-    """Remove ``aot[i]`` for each ``i`` in ``indices`` in one batch."""
-    idx_list = list(indices)
-    assert idx_list
+def remove_aot_entries(aot: AoT, selection: slice) -> list[Table]:
+    """Detach a non-empty slice of entries in document order."""
     parent = aot._host  # noqa: SLF001
     assert parent is not None
-    popped_entries = [aot[i] for i in idx_list]
+    popped_entries = list.__getitem__(aot, selection)
     _orphan_aot_entries(aot, popped_entries)
-    delete_runs(aot, index_runs(idx_list))
+    list.__delitem__(aot, selection)
 
     last_key = aot._name  # noqa: SLF001
     if len(aot) == 0 and last_key not in parent._bindings:  # noqa: SLF001
