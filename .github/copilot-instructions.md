@@ -218,11 +218,10 @@ them. Read roughly in this order:
   / delete / sort on the doc-stream linked list; `_bindings` and
   `_body_tail` bookkeeping; KV / section / AoT-entry append; subtree
   rehome.
-  Header-bearing sections and whole AoTs share `clone_headered_layout`:
-  clone the whole slot run, splice once, then build beneath the destination
-  parent. `_build_cloned_views` also serves implicit-section and entry copies.
-  Private section / whole-AoT moves retain their views rather than
-  rebuilding them.
+  `install_layout` places sections and whole AoTs by shape, whether
+  moved or copied. Header-bearing blocks splice once; implicit sections
+  split their dotted body from descendant headers. Moves retain their
+  views; copies replay slots through `_build_cloned_views`.
   `reposition_install` gathers the completed replacement's owned slots once,
   then restores its position when its footprint is contiguous and scope-safe.
   Direct KV replacements use the saved body anchor on their first splice.

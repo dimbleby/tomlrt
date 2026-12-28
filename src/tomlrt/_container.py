@@ -581,9 +581,11 @@ class Container(_ViewBase, dict[str, Any]):
             return
         if is_structural(value):
             if isinstance(value, AoT) and value._layout_root is None:  # noqa: SLF001
-                _layout_ops.attach_aot(self, key, value, capture)
-                return
-            if capture is None:
+                # Empty factories have no entries to capture before replacement.
+                if value:
+                    _layout_ops.attach_aot(self, key, value, capture)
+                    return
+            elif capture is None:
                 departing = dict.get(self, key)
                 capture = _layout_ops._SourceCapture((self,), departing=departing)  # noqa: SLF001
                 value = capture.capture(value)
@@ -630,45 +632,12 @@ class Container(_ViewBase, dict[str, Any]):
             return promotion
         if not is_structural(value):
             return _layout_ops.append_synth_kv(self, key, value)
-        if isinstance(value, AoT):
-            return self._attach_aot(key, value)
-        # `_validate_input` leaves only a section table for this branch.
-        assert isinstance(value, Container)
-        self._attach_section(key, value, capture)
-        return None
-
-    def _attach_aot(self, key: str, value: AoT) -> _layout_ops.PromotedHeader | None:
-        """Install ``value`` (an AoT with layout) under ``key``.
-
-        Detached roots move with their live views; owned sources are copied.
-        """
-        if not _can_adopt(value, self._attached_doc):
-            return _layout_ops.clone_headered_layout(self, key, value)
-        if value:
-            _layout_ops.adopt_private_block(self, key, value)
+        if isinstance(value, Table) and value._layout_root is None:  # noqa: SLF001
+            _layout_ops.attach_section_at(self, (key,), value, capture=capture)
             return None
-        return _layout_ops.attach_aot(self, key, value, None)
-
-    def _attach_section(
-        self, key: str, source: Container, capture: _SourceCapture | None = None
-    ) -> None:
-        """Install ``source`` (a section-flavoured Table) under ``key``.
-
-        As with AoTs, synthesize factories, adopt private layout, and clone
-        public sources.
-        """
-        if source._layout_root is None:
-            assert isinstance(source, Table), "a section factory must be a Table"
-            _layout_ops.attach_section_at(self, (key,), source, capture=capture)
-        elif _can_adopt(source, self._attached_doc):
-            if source._header is not None:
-                _layout_ops.adopt_private_block(self, key, source)
-            else:
-                _layout_ops.adopt_private_implicit(self, key, source)
-        elif source._header is not None or isinstance(source, Document):
-            _layout_ops.clone_headered_layout(self, key, source)
-        else:
-            _layout_ops.clone_implicit_section(self, key, source)
+        return _layout_ops.install_layout(
+            self, key, value, move=_can_adopt(value, self._attached_doc)
+        )
 
     def _replace_scalar(self, key: str, value: Scalar) -> None:
         """Replace a scalar while preserving its existing KV slot."""
@@ -1410,8 +1379,7 @@ def _clone_private_layout(value: Container | AoT) -> Table | AoT:
     source = value._attached_doc  # noqa: SLF001
     holder._newline = source._newline  # noqa: SLF001
     holder._section_blank_separated = source._section_blank_separated  # noqa: SLF001
-    with _sources_kept_intact(holder, (value,)):
-        holder._setitem_validated("", value)  # noqa: SLF001
+    _layout_ops.install_layout(holder, "", value, move=False)
     result = dict.__getitem__(holder, "")
     assert isinstance(result, (Table, AoT))
     holder._detached_root = result  # noqa: SLF001

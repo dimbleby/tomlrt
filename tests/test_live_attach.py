@@ -2684,6 +2684,18 @@ def test_section_replacement_can_borrow_its_document() -> None:
         """)
 
 
+def test_section_can_borrow_its_inline_parent_before_promotion() -> None:
+    doc = tomlrt.loads("a = {x=0x1}\n")
+    doc.install("a.b", Table.section({"saved": doc.table("a")}))
+    assert tomlrt.dumps(doc) == td("""
+        [a]
+        x = 0x1
+
+        [a.b]
+        saved = {x=0x1}
+        """)
+
+
 def test_nested_section_can_borrow_its_new_parent() -> None:
     doc = tomlrt.loads(
         td("""
