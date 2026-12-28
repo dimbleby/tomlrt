@@ -11,7 +11,6 @@ assignment, so a single object never lives in two CST locations. Plain
 from __future__ import annotations
 
 import sys
-from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -27,7 +26,7 @@ else:
     from typing_extensions import override
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Iterator
 
 # ---------------------------------------------------------------------------
 # Table.inline factory
@@ -2727,7 +2726,7 @@ def test_aot_replacement_reuses_the_displaced_table_as_an_entry() -> None:
     assert tomlrt.dumps(doc) == "[[rows]]\nv = 2\n"
 
 
-def test_aot_replacement_snapshots_repeated_sources_before_inserting_headers() -> None:
+def test_aot_replacement_reuses_the_displaced_table_once() -> None:
     doc = tomlrt.loads("[old]\nx=1")
     old = doc.table("old")
     doc["old"] = AoT([{"a": old}, {"b": old}])
@@ -2746,7 +2745,7 @@ def test_aot_replacement_snapshots_repeated_sources_before_inserting_headers() -
 
         [old.b]
         x=1
-        """).removesuffix("\n")
+        """)
     assert _reparses(out) == doc.to_dict()
 
 
@@ -2851,83 +2850,29 @@ def test_update_from_a_popped_subtree_leaves_it_intact() -> None:
     assert orphan.to_dict() == {"x": 1, "sub": {"y": 2}}
 
 
-def test_failed_update_restores_normal_adoption_after_partial_progress() -> None:
+def test_failed_update_keeps_what_it_had_stored() -> None:
     source = tomlrt.loads("[private]\nx = 1\n")
     private = source.table("private")
     del source["private"]
     target = tomlrt.loads("keep = 0\n")
     with pytest.raises(TypeError, match="cannot convert NoneType"):
-        target.update({"copied": private, "bad": None})
-    assert target.table("copied") is not private
-    target["moved"] = private
+        target.update({"moved": private, "bad": None})
     assert target.table("moved") is private
+    target["copied"] = private
+    assert target.table("copied") is not private
     private["x"] = 2
     expected = td("""
         keep = 0
 
-        [copied]
-        x = 1
-
         [moved]
         x = 2
+
+        [copied]
+        x = 1
         """)
     assert tomlrt.dumps(target) == expected
     assert _reparses(expected) == target.to_dict()
     assert tomlrt.dumps(source) == ""
-
-
-def test_nested_updates_all_keep_their_sources() -> None:
-    class Hook(Mapping[str, Any]):
-        """A mapping that runs ``action`` while it is being stored.
-
-        ``update`` reads its values once before it starts storing them.
-        """
-
-        def __init__(self, action: Callable[[], None]) -> None:
-            self.action = action
-            self.reads = 0
-
-        @override
-        def __getitem__(self, key: str) -> Any:
-            return {"x": 1}[key]
-
-        @override
-        def __iter__(self) -> Iterator[str]:
-            self.reads += 1
-            if self.reads == 2:
-                self.action()
-            return iter(("x",))
-
-        @override
-        def __len__(self) -> int:
-            return 1
-
-    source = tomlrt.loads("[s]\nn = 1\n")
-    held = source.pop("s")
-    target = Document()
-
-    def innermost() -> None:
-        target["taken"] = held
-
-    def inner() -> None:
-        target.update({"inner": Hook(innermost)})
-
-    target.update({"outer": Hook(inner), "last": held})
-    assert target.table("taken") is not held
-    assert target.table("last") is not held
-    held["n"] = 2
-    assert tomlrt.dumps(target) == td("""
-        inner = { x = 1 }
-        outer = { x = 1 }
-
-        [taken]
-        n = 1
-
-        [last]
-        n = 1
-        """)
-    target["now"] = held
-    assert target.table("now") is held
 
 
 def test_update_copies_child_of_parent_orphaned_by_the_current_write() -> None:
@@ -2938,7 +2883,7 @@ def test_update_copies_child_of_parent_orphaned_by_the_current_write() -> None:
     child = doc.table("outer.child")
     doc.update({"private": private, "outer": child})
     assert doc.table("outer") is not child
-    assert doc.table("private") is not private
+    assert doc.table("private") is private
     expected = td("""
         [outer]
         x = 1
@@ -2947,7 +2892,6 @@ def test_update_copies_child_of_parent_orphaned_by_the_current_write() -> None:
         """)
     assert tomlrt.dumps(doc) == expected
     assert _reparses(expected) == doc.to_dict()
-    assert tomlrt.dumps(private) == "value = 9\n"
     assert tomlrt.dumps(source) == ""
 
 
@@ -2969,49 +2913,47 @@ def test_factory_update_keeps_references_for_later_attachment() -> None:
     assert tomlrt.dumps(source) == ""
 
 
-def test_update_keeps_fresh_aot_entries_live_but_copies_existing_layout() -> None:
+def test_update_keeps_every_entry_of_a_factory_live() -> None:
     source = tomlrt.loads("[template]\nx = 1 # keep\n")
     factory = AoT([source.table("template"), {"x": 2}])
     layout_entry, fresh_entry = factory
     target = Document()
     target.update({"rows": factory})
     assert target.aot("rows") is factory
-    assert factory[0] is not layout_entry
+    assert factory[0] is layout_entry
     assert factory[1] is fresh_entry
     layout_entry["x"] = 8
     fresh_entry["x"] = 3
     expected = td("""
         [[rows]]
-        x = 1 # keep
+        x = 8 # keep
 
         [[rows]]
         x = 3
         """)
     assert tomlrt.dumps(target) == expected
     assert _reparses(expected) == target.to_dict()
-    assert tomlrt.dumps(layout_entry) == "x = 8 # keep\n"
     assert tomlrt.dumps(source) == "[template]\nx = 1 # keep\n"
 
 
-def test_update_copies_a_private_aot_without_preventing_later_adoption() -> None:
+def test_update_attaches_a_detached_aot_live() -> None:
     source = tomlrt.loads("[[items]]\nx = 1\n")
     held = source.aot("items")
     del source["items"]
     target = Document()
-    target.update({"copied": held})
-    assert target.aot("copied") is not held
-    target["moved"] = held
+    target.update({"moved": held, "copied": held})
     assert target.aot("moved") is held
+    assert target.aot("copied") is not held
     held.add({"x": 2})
     expected = td("""
-        [[copied]]
-        x = 1
-
         [[moved]]
         x = 1
 
         [[moved]]
         x = 2
+
+        [[copied]]
+        x = 1
         """)
     assert tomlrt.dumps(target) == expected
     assert _reparses(expected) == target.to_dict()

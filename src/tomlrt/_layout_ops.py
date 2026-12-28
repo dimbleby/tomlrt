@@ -21,14 +21,12 @@ import contextlib
 import itertools
 import operator
 from collections import deque
-from collections.abc import Mapping
 from typing import TYPE_CHECKING, TypeGuard
 
 from tomlrt import _array, _container
 from tomlrt._comment_text import _split_preamble
 from tomlrt._kind import _Kind
-from tomlrt._list_ops import delete_runs, index_runs, replace_range, replacement_indices
-from tomlrt._scalar import SCALAR_TYPES
+from tomlrt._list_ops import delete_runs, index_runs, replacement_indices
 from tomlrt._slots import (
     KVSlot,
     StructuralHeaderSlot,
@@ -55,7 +53,14 @@ from tomlrt._values import (
 from tomlrt._view import View, is_inline_value, is_structural
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
+    from collections.abc import (
+        Callable,
+        Generator,
+        Iterable,
+        Iterator,
+        Mapping,
+        Sequence,
+    )
 
     from _typeshed import SupportsRichComparison
 
@@ -685,6 +690,8 @@ def _materialise_empty_section_header(
     """Re-materialise a header for a now-empty header-origin section."""
     header = synthetic_header(c._path, "", doc._newline)  # noqa: SLF001
     _replace_primary_in_place(header, primary, doc)
+    if any(_declaration_comments(header)):
+        header.synthetic = False
     _bind_own_header(c, header)
 
 
@@ -1331,27 +1338,28 @@ def _build_section_leading(doc: Document) -> str:
     return doc._newline if doc._section_blank_separated else ""  # noqa: SLF001
 
 
-def attach_aot(
-    parent: Container, key: str, aot: AoT, outer: _SourceCapture | None
+def attach_aot(parent: Container, key: str, aot: AoT) -> None:
+    """Bind a populated factory under a new ``key``, laying out its entries."""
+    bodies = list(aot)
+    list.clear(aot)
+    _bind_aot(parent, key, aot)
+    dict.__setitem__(parent, key, aot)
+    insert_aot_entries(aot, bodies)
+
+
+def _fill(
+    table: Table,
+    items: Iterable[tuple[str, TomlInput]],
+    body_indent: str | None = None,
 ) -> None:
-    """Prepare borrowed inputs before replacement; publish with the first slot."""
-    path = (*parent._path, key)  # noqa: SLF001
-    departing = dict.get(parent, key)
-    capture = _SourceCapture((parent,), outer, departing=departing)
-    entries = [_prepare_entry(path, body, capture) for body in list(aot)]
-    placement = (
-        contextlib.nullcontext()
-        if departing is None
-        else reposition_install(parent, key)
-    )
-    with placement:
-        _bind_aot(parent, key, aot)
-        list.clear(aot)
-        for index, entry in enumerate(entries):
-            _install_entry(aot, entry)
-            if index == 0:
-                dict.__setitem__(parent, key, aot)
-            _populate_prepared_entry(entry, capture)
+    """Lay out ``items`` in a newly bound, empty table."""
+    for key, value in items:
+        table._insert_new(key, value)  # noqa: SLF001
+        if body_indent is not None:
+            tail = _last_body_kv(table)
+            if tail is not None and tail.key_path == (key,):
+                tail.leading = strip_trailing_ws(tail.leading) + body_indent
+                body_indent = None
 
 
 def _bind_aot(parent: Container, key: str, aot: AoT) -> None:
@@ -1423,23 +1431,19 @@ def _aot_separator(aot: AoT, doc: Document) -> str:
     return _peer_separator(header.leading, doc)
 
 
-def _aot_header_indent(aot: AoT, index: int | None = None) -> str:
+def _aot_header_indent(aot: AoT, index: int) -> str:
     """Borrow column indentation from the insertion target, or the last entry."""
     if not list.__len__(aot):
         return ""
-    peer = aot[-1 if index is None else min(index, len(aot) - 1)]
-    header = peer._header  # noqa: SLF001
+    header = aot[min(index, len(aot) - 1)]._header  # noqa: SLF001
     assert header is not None
     return trailing_ws(header.leading)
 
 
 def add_aot_entry(
-    aot: AoT,
-    body: Mapping[str, TomlInput],
-    *,
-    index: int | None = None,
+    aot: AoT, body: Mapping[str, TomlInput], *, index: int | None = None
 ) -> Table:
-    """Insert one entry through the shared batch preparation path."""
+    """Insert one entry and return it."""
     insert_aot_entries(aot, (body,), index=index)
     return aot[-1 if index is None else index]
 
@@ -1450,17 +1454,10 @@ def insert_aot_entries(
     *,
     index: int | None = None,
 ) -> None:
-    """Capture all entry sources before publishing any new occurrences."""
-    capture = _SourceCapture((aot,))
-    path = aot._path  # noqa: SLF001
-    prepared = [_prepare_entry(path, body, capture) for body in bodies]
-    for offset, entry in enumerate(prepared):
-        _install_entry(
-            aot,
-            entry,
-            index=None if index is None else index + offset,
-        )
-        _populate_prepared_entry(entry, capture)
+    """Insert entries, in order, from ``index`` or at the end."""
+    at = len(aot) if index is None else index
+    for offset, body in enumerate(bodies):
+        _install_entry(aot, body, at + offset)
 
 
 def prepare_promoted_inline_entries(
@@ -1875,13 +1872,10 @@ def _build_cloned_views(root: Container, slots: list[Slot]) -> None:
     _build_containers(root, slots)
 
 
-def materialise_section(source: Table, *, preserve_header: bool) -> None:
+def materialise_section(source: Table, *, keep_header: bool) -> None:
     """Give a validated section factory private layout until its first attachment."""
     holder = _container.Document()
-    capture = _SourceCapture((holder,))
-    attach_section_at(
-        holder, ("",), source, preserve_header=preserve_header, capture=capture
-    )
+    attach_section_at(holder, ("",), source, keep_header=keep_header)
     holder._detached_root = source  # noqa: SLF001
 
 
@@ -1890,8 +1884,7 @@ def attach_section_at(
     sub_path: tuple[str, ...] | list[str],
     source: Table,
     *,
-    preserve_header: bool = False,
-    capture: _SourceCapture | None = None,
+    keep_header: bool = False,
 ) -> Table:
     """Synthesise ``[parent_path.sub_path]`` beside the parent's children."""
     sub = tuple(sub_path)
@@ -1903,7 +1896,7 @@ def attach_section_at(
 
     leading = _build_section_leading(doc)
     header = synthetic_header(full_path, leading, doc._newline)  # noqa: SLF001
-    if preserve_header:
+    if keep_header:
         header.synthetic = False
 
     deepest_parent = ensure_implicit_chain(parent, sub[:-1])
@@ -1923,14 +1916,9 @@ def attach_section_at(
 
     _maybe_demote_synthetic_empty_header(parent)
 
-    scalars: list[tuple[str, TomlInput]] = []
-    structurals: list[tuple[str, TomlInput]] = []
-    for k, v in pending:
-        (structurals if is_structural(v) else scalars).append((k, v))
-    for k, v in scalars:
-        append_synth_kv(section, k, v)
-    for k, v in structurals:
-        section._setitem_validated(k, v, capture)  # noqa: SLF001
+    # A key after a subsection would need the header that it may have dropped.
+    pending.sort(key=lambda item: is_structural(item[1]))
+    _fill(section, pending)
     return section
 
 
@@ -1978,149 +1966,15 @@ def _orphan_aot_entries(aot: AoT, entries: Sequence[Table]) -> None:
         _transplant_to_orphan(entry, owned, doc)
 
 
-class _SourceCapture:
-    """Capture sources and reserve reusable subtrees before an edit."""
-
-    __slots__ = (
-        "_ancestor_ids",
-        "_claims",
-        "_departing",
-        "_doc",
-        "_factories",
-        "_sites",
-    )
-
-    def __init__(
-        self,
-        sites: Iterable[Container | AoT],
-        outer: _SourceCapture | None = None,
-        *,
-        departing: object = None,
-    ) -> None:
-        self._sites = tuple(sites)
-        self._doc = self._sites[0]._attached_doc  # noqa: SLF001
-        self._departing = departing
-        self._ancestor_ids: set[int] | None = None
-        self._claims: dict[int, Container | AoT] | None = None
-        self._factories: dict[int, Container | AoT] = (
-            {} if outer is None else outer._factories  # noqa: SLF001
-        )
-
-    def _contains_write_site(self, view: Container | AoT) -> bool:
-        ancestors = self._ancestor_ids
-        if ancestors is None:
-            ancestors = set()
-            for site in self._sites:
-                cur: View | None = site
-                while cur is not None and id(cur) not in ancestors:
-                    ancestors.add(id(cur))
-                    cur = cur._host  # noqa: SLF001
-            self._ancestor_ids = ancestors
-        return id(view) in ancestors
-
-    def _claim(self, view: Container | AoT) -> bool:
-        claims = self._claims
-        if claims is None:
-            claims = self._claims = {}
-        identity = id(view)
-        if identity in claims:
-            return False
-        claims[identity] = view
-        return True
-
-    def _available(self, view: Container | AoT) -> bool:
-        """The departing root will become adoptable before entry installation."""
-        return view is self._departing or _container._can_adopt(  # noqa: SLF001
-            view, self._doc
-        )
-
-    def entry_table(self, body: Mapping[str, TomlInput]) -> Table:
-        """Claim a free entry view, or allocate an independent occurrence."""
-        if (
-            isinstance(body, _container.Table)
-            and not body._inline  # noqa: SLF001
-            and self._available(body)
-            and self._claim(body)
-        ):
-            return body
-        return _container.Table()
-
-    def capture_items(
-        self, items: Iterable[tuple[str, TomlInput]]
-    ) -> dict[str, TomlInput]:
-        """Snapshot mapping storage, recursing only into compound values."""
-        return {
-            key: value if isinstance(value, SCALAR_TYPES) else self.capture(value)
-            for key, value in items
-        }
-
-    def capture(self, value: TomlInput) -> TomlInput:
-        """Capture overlapping sources, retaining detached factory identities."""
-        if isinstance(value, (_container.Container, _array.AoT)):
-            # Factories hold raw inputs; materialized views have their own slots.
-            if value._layout_root is None:  # noqa: SLF001
-                if not value._inline and not self._claim(value):  # noqa: SLF001
-                    return _container._copy_input(value)  # noqa: SLF001
-                self._capture_factory(value)
-            elif self._contains_write_site(value) or (
-                not value._inline  # noqa: SLF001
-                and self._available(value)
-                and not self._claim(value)
-            ):
-                return _container._copy_input(value)  # noqa: SLF001
-            return value
-        if is_inline_value(value):
-            return value
-        if isinstance(value, Mapping):
-            return self.capture_items(_mapping_items(value))
-        assert isinstance(value, list)
-        return [v if isinstance(v, SCALAR_TYPES) else self.capture(v) for v in value]
-
-    def _capture_factory(self, factory: Container | AoT) -> None:
-        """Capture descendants once; installation still reads each live body."""
-        if id(factory) in self._factories:
-            return
-        if isinstance(factory, _array.AoT):
-            for index, entry in enumerate(factory):
-                captured = self.capture(entry)
-                assert isinstance(captured, _container.Table)
-                list.__setitem__(factory, index, captured)
-        else:
-            dict.update(factory, self.capture_items(_mapping_items(factory)))
-        self._factories[id(factory)] = factory
-
-
-class _PreparedEntry:
-    """Captured input or cloned slots; ``body=None`` retains the table's layout."""
-
-    __slots__ = ("body", "body_indent", "header", "table")
-
-    def __init__(
-        self,
-        table: Table,
-        header: StructuralHeaderSlot | None,
-        body: list[Slot] | dict[str, TomlInput] | None,
-        body_indent: str | None,
-    ) -> None:
-        self.table = table
-        self.header = header
-        self.body = body
-        self.body_indent = body_indent
-
-
 def clone_aot_entry_layout(
     source: Container,
     *,
     path: tuple[str, ...],
     nl: str,
-    keep_header: bool = True,
 ) -> tuple[StructuralHeaderSlot | None, list[Slot]]:
     """Clone a structural source as an AoT header and body ready for publication."""
     slots = owned_slots(source)
     head = source._header  # noqa: SLF001
-    if not keep_header:
-        slots = [slot for slot in slots if slot is not head]
-        head = None
     cloned, cloned_head = _clone_entry_slots(
         slots,
         head_is_aot=True,
@@ -2144,65 +1998,73 @@ def _aot_entry_body(
     return body + blocks
 
 
-def _prepare_entry(
-    path: tuple[str, ...],
+def _install_entry(
+    aot: AoT,
     body: Mapping[str, TomlInput],
-    capture: _SourceCapture,
+    index: int,
     *,
+    header: StructuralHeaderSlot | None = None,
     body_indent: str | None = None,
-    previous: Table | None = None,
-) -> _PreparedEntry:
-    """Capture a body without clearing, wiring or publishing its destination."""
-    doc = capture._doc  # noqa: SLF001
-    table = capture.entry_table(body)
-    moving = table._layout_root is not None  # noqa: SLF001
-    header = None
-    header_source = previous if previous is not None else table if moving else None
-    if header_source is not None and header_source._header is not None:  # noqa: SLF001
-        header = header_source._header.clone()  # noqa: SLF001
-        if previous is None:
-            _rebase_slot(
-                header,
-                len(header.key_path),
-                path,
-                path,
-                doc._newline,  # noqa: SLF001
-            )
-        header.is_aot = True
-    if previous is not None:
-        if header is not None and isinstance(body, _container.Container):
-            incoming = _declaration_comments(body._header, nl=doc._newline)  # noqa: SLF001
-            if any(incoming):
-                _merge_comments(header, incoming, _declaration_comments(header))
-        tail = _last_body_kv(previous)
-        if tail is not None:
-            body_indent = trailing_ws(tail.leading)
-    payload: list[Slot] | dict[str, TomlInput] | None
-    if moving:
-        payload = None
-    elif (
-        isinstance(body, _container.Container)
-        and body._layout_root is not None  # noqa: SLF001
-        and not body._inline  # noqa: SLF001
-    ):
-        source_header, payload = clone_aot_entry_layout(
-            body,
+) -> None:
+    """Make ``body`` the entry at ``index``.
+
+    A free section table becomes the entry. Any other body is copied,
+    along with its layout if it has one. A linked ``header`` is that of
+    the entry being replaced.
+    """
+    doc = aot._attached_doc  # noqa: SLF001
+    parent = aot._host  # noqa: SLF001
+    assert parent is not None
+    path = (*parent._path, aot._name)  # noqa: SLF001
+    section = body if _container._is_section(body) else None  # noqa: SLF001
+    free = section is not None and _container._can_adopt(section)  # noqa: SLF001
+    table = section if free else _container.Table()
+    assert isinstance(table, _container.Table)
+    own_header: StructuralHeaderSlot | None = None
+    slots: list[Slot] = []
+    items: list[tuple[str, TomlInput]] = []
+    if section is None or section._layout_root is None:  # noqa: SLF001
+        items = list(_mapping_items(body))
+        dict.clear(table)
+    elif free:
+        slots = _move_private_subtree(table, aot, path)
+        own_header = table._header  # noqa: SLF001
+        slots = _aot_entry_body(slots, own_header, path)
+    else:
+        own_header, slots = clone_aot_entry_layout(
+            section,
             path=path,
             nl=doc._newline,  # noqa: SLF001
-            keep_header=header is None,
         )
-        header = header or source_header
+    if header is not None:
+        list.__setitem__(aot, index, table)
     else:
-        payload = capture.capture_items(_mapping_items(body))
-    return _PreparedEntry(table, header, payload, body_indent)
+        header = own_header
+        if header is None or header.synthetic:
+            header = synthetic_header(
+                path,
+                _aot_header_indent(aot, index),
+                doc._newline,  # noqa: SLF001
+                opens_entry=True,
+            )
+        header.is_aot = True
+        _insert_entry_header(aot, header, index)
+        list.insert(aot, index, table)
+    table._wire(layout_root=doc, parent=aot, name=aot._name)  # noqa: SLF001
+    _bind_own_header(table, header)
+    _splice_block_after(slots, header, doc)
+    if free:
+        cur = header._next  # noqa: SLF001
+        while isinstance(cur, KVSlot) and cur.host_path == path:
+            table._body_tail = cur  # noqa: SLF001
+            cur = cur._next  # noqa: SLF001
+    elif slots:
+        _build_cloned_views(table, slots)
+    _maybe_demote_synthetic_empty_header(parent)
+    _fill(table, items, body_indent)
 
 
-def _insert_entry_header(
-    aot: AoT,
-    header: StructuralHeaderSlot,
-    *,
-    index: int | None = None,
-) -> None:
+def _insert_entry_header(aot: AoT, header: StructuralHeaderSlot, index: int) -> None:
     """Splice a new entry's header at its logical position.
 
     The first entry takes the destination's section spacing. Later
@@ -2210,156 +2072,92 @@ def _insert_entry_header(
     """
     doc = aot._attached_doc  # noqa: SLF001
     length = list.__len__(aot)
-    ordinal = length if index is None else index
     _consume_first_entry_placeholder(aot, length)
-    if ordinal < length:
-        target: Slot | None = aot[ordinal]._header  # noqa: SLF001
+    if index < length:
+        target: Slot | None = aot[index]._header  # noqa: SLF001
         assert target is not None
         header.leading = _leading_at(header, target)
-        if ordinal == 0:
+        if index == 0:
             _retarget_separator(target, _aot_separator(aot, doc))
         predecessor = target._prev  # noqa: SLF001
     else:
-        if ordinal == 0:
-            _retarget_separator(header, _build_section_leading(doc))
-        else:
-            _retarget_separator(header, _aot_separator(aot, doc))
+        separator = _aot_separator(aot, doc) if length else _build_section_leading(doc)
+        _retarget_separator(header, separator)
         predecessor = _aot_append_anchor(aot) or doc._tail  # noqa: SLF001
         target = predecessor._next if predecessor is not None else doc._head  # noqa: SLF001
     _splice_block_between([header], predecessor, target, doc)
 
 
-def _install_entry(
-    aot: AoT,
-    prepared: _PreparedEntry,
-    *,
-    index: int | None = None,
-    previous: Table | None = None,
+def _vacate_entry(
+    aot: AoT, index: int, body: Mapping[str, TomlInput], *, reused: bool
 ) -> None:
-    """Publish an insertion or replacement, retaining moved views."""
-    table = prepared.table
-    parent = aot._host  # noqa: SLF001
-    assert parent is not None
+    """Hold an entry's place with an empty table, for ``body`` to replace.
+
+    The new header keeps the old one's spelling, and its comments unless
+    ``body`` brings its own. A ``reused`` entry brings its whole header, as
+    the old one may be moving elsewhere with those comments.
+    """
     doc = aot._attached_doc  # noqa: SLF001
-    path = aot._path  # noqa: SLF001
-    header = prepared.header
-    if header is None:
-        header = synthetic_header(
-            path,
-            _aot_header_indent(aot, index),
-            doc._newline,  # noqa: SLF001
-            opens_entry=True,
-        )
-    slots: list[Slot] = []
-    if prepared.body is None:
-        original_header = table._header  # noqa: SLF001
-        slots = _move_private_subtree(table, aot, path)
-        if original_header is not None:
-            original_header.container = None
-            slots.remove(original_header)
-    else:
-        dict.clear(table)
-    table._wire(layout_root=doc, parent=aot, name=aot._name)  # noqa: SLF001
-    if previous is None:
-        _insert_entry_header(aot, header, index=index)
-    else:
-        old = previous._header  # noqa: SLF001
-        assert old is not None
-        insert_before(old, header, doc)
-    _bind_own_header(table, header)
-    if slots:
-        ordered = _aot_entry_body(slots, None, path)
-        _splice_block_after(ordered, header, doc)
-        cur = header._next  # noqa: SLF001
-        while isinstance(cur, KVSlot) and cur.host_path == path:
-            table._body_tail = cur  # noqa: SLF001
-            cur = cur._next  # noqa: SLF001
-    if previous is None:
-        list.insert(aot, list.__len__(aot) if index is None else index, table)
-    _maybe_demote_synthetic_empty_header(parent)
-
-
-def _populate_prepared_entry(prepared: _PreparedEntry, capture: _SourceCapture) -> None:
-    """Fill an entry whose header and logical binding have been published."""
-    table = prepared.table
-    body_indent = prepared.body_indent
-    if isinstance(prepared.body, dict):
-        for key, value in prepared.body.items():
-            table._setitem_validated(key, value, capture)  # noqa: SLF001
-            if body_indent is not None:
-                tail = _last_body_kv(table)
-                if tail is not None and tail.key_path == (key,):
-                    tail.leading = strip_trailing_ws(tail.leading) + body_indent
-                    body_indent = None
-    elif prepared.body is not None:
-        header = table._header  # noqa: SLF001
-        assert header is not None
-        doc = table._attached_doc  # noqa: SLF001
-        _splice_block_after(prepared.body, header, doc)
-        _build_cloned_views(table, prepared.body)
+    old = aot[index]._header  # noqa: SLF001
+    assert old is not None
+    own = body._header if isinstance(body, _container.Container) else None  # noqa: SLF001
+    header = own.clone() if reused and own is not None else old.clone()
+    header.leading = _leading_at(header, old)
+    ensure_terminator(header, doc._newline)  # noqa: SLF001
+    incoming = _declaration_comments(own, nl=doc._newline)  # noqa: SLF001
+    if any(incoming):
+        _merge_comments(header, incoming, _declaration_comments(header))
+    insert_before(old, header, doc)
+    vacant = _container.Table()
+    vacant._wire(layout_root=doc, parent=aot, name=aot._name)  # noqa: SLF001
+    _bind_own_header(vacant, header)
+    list.__setitem__(aot, index, vacant)
 
 
 def assign_aot_entries(
     aot: AoT, indices: range, bodies: Sequence[Mapping[str, TomlInput]]
 ) -> None:
-    """Capture sources, replace changed pairs, then remove or insert excess entries."""
-    start = indices.start
+    """Replace changed entries, then remove or insert the excess.
+
+    Every departing entry is detached before any body is installed, so
+    that a body may reuse it.
+    """
     changed = replacement_indices(aot, indices, bodies)
-    if not changed and len(bodies) == len(indices):
-        return
+    added = bodies[len(indices) :]
+    removed = indices[len(bodies) :]
     doc = aot._attached_doc  # noqa: SLF001
     old_head = doc._head  # noqa: SLF001
-    removed = indices[len(bodies) :]
-    departing = [
-        aot[index] for index in sorted([index for _, index in changed] + list(removed))
-    ]
-    sites: list[Container | AoT] = list(departing)
-    if len(bodies) > len(indices):
-        sites.append(aot)
-    body_indent = None
-    if len(bodies) > len(indices) and aot:
-        tail = _last_body_kv(aot[min(start, len(aot) - 1)])
-        if tail is not None:
-            body_indent = trailing_ws(tail.leading)
-    selected = [aot[index] for index in indices[: len(bodies)]]
-    capture = _SourceCapture(sites)
-    path = aot._path  # noqa: SLF001
-    prepared = [
-        (
-            offset,
-            _prepare_entry(
-                path,
-                bodies[offset],
-                capture,
-                previous=aot[index],
-            ),
-        )
-        for offset, index in changed
-    ]
-    added = [
-        _prepare_entry(
-            path,
-            body,
-            capture,
+    indents = [_body_indent(aot[index]) for _, index in changed]
+    added_indent = (
+        _body_indent(aot[min(indices.start, len(aot) - 1)]) if added and aot else None
+    )
+    departing = [aot[i] for i in sorted([*(i for _, i in changed), *removed])]
+    departing_ids = {id(entry) for entry in departing}
+    for offset, index in changed:
+        body = bodies[offset]
+        _vacate_entry(aot, index, body, reused=id(body) in departing_ids)
+    _orphan_aot_entries(aot, departing)
+    if removed:
+        list.__delitem__(aot, slice(removed.start, removed.stop))
+        if not aot:
+            _materialise_empty_aot(aot)
+    for (offset, index), body_indent in zip(changed, indents, strict=True):
+        _install_entry(
+            aot,
+            bodies[offset],
+            index,
+            header=aot[index]._header,  # noqa: SLF001
             body_indent=body_indent,
         )
-        for body in bodies[len(indices) :]
-    ]
-    for offset, entry in prepared:
-        _install_entry(aot, entry, previous=selected[offset])
-        selected[offset] = entry.table
-    if departing:
-        _orphan_aot_entries(aot, departing)
-    replace_range(aot, indices, selected)
-    if departing and not aot:
-        _materialise_empty_aot(aot)
-    with _container._sources_kept_intact(aot._layout_root, departing):  # noqa: SLF001
-        for _offset, entry in prepared:
-            _populate_prepared_entry(entry, capture)
-        for offset, entry in enumerate(added, start=start + len(indices)):
-            _install_entry(aot, entry, index=offset)
-            _populate_prepared_entry(entry, capture)
+    for index, body in enumerate(added, indices.start + len(indices)):
+        _install_entry(aot, body, index, body_indent=added_indent)
     _keep_new_head_comments_attached(doc, old_head)
+
+
+def _body_indent(table: Table) -> str | None:
+    """The indentation of ``table``'s last key, if it has one."""
+    tail = _last_body_kv(table)
+    return None if tail is None else trailing_ws(tail.leading)
 
 
 def renormalise_aot_order(aot: AoT, new_logical_order: Sequence[Table]) -> None:

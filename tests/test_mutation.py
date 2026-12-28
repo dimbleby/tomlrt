@@ -3039,7 +3039,7 @@ def test_aot_setitem_negative_index() -> None:
     assert _reparses(rendered)["pkg"][-1] == {"replaced": True}
 
 
-def test_aot_extended_slice_captures_source_bodies() -> None:
+def test_aot_extended_slice_reorders_live_entries() -> None:
     src = td("""
         # first above
         [[items]] # first
@@ -3056,15 +3056,19 @@ def test_aot_extended_slice_captures_source_bodies() -> None:
     items[::-1] = items
     first["held"] = True
     second["held"] = False
+    assert items[0] is second
+    assert items[1] is first
     out = tomlrt.dumps(doc)
     assert out == td("""
         # second above
         [[items]] # second
         x = 0x02 # two
+        held = false
 
         # first above
         [[items]] # first
         x = 0x01 # one
+        held = true
         """)
     assert _reparses(out) == doc.to_dict()
 
@@ -3659,7 +3663,7 @@ def test_aot_integer_captures_section_factory_inputs() -> None:
     assert _reparses(out) == doc.to_dict()
 
 
-def test_aot_integer_copies_parent_and_displaced_child() -> None:
+def test_aot_integer_can_nest_the_entry_it_replaces() -> None:
     doc = tomlrt.loads(
         td("""
         [[items]]
@@ -3670,9 +3674,10 @@ def test_aot_integer_copies_parent_and_displaced_child() -> None:
         """)
     )
     items = doc.aot("items")
-    child = items[0].table("child")
-    items[0] = {"nested": items[0], "kept": child}
+    entry, child = items[0], items[0].table("child")
+    items[0] = {"nested": entry, "kept": child}
     child["y"] = 9
+    assert items[0].table("nested") is entry
     out = tomlrt.dumps(doc)
     assert out == td("""
         [[items]]
@@ -3681,7 +3686,7 @@ def test_aot_integer_copies_parent_and_displaced_child() -> None:
         x = 0x01 # one
 
         [items.nested.child]
-        y = 0x02 # two
+        y = 9 # two
 
         [items.kept]
         y = 0x02 # two
@@ -3762,7 +3767,117 @@ def test_aot_integer_capture_keeps_owned_inline_values() -> None:
     assert _reparses(out) == doc.to_dict()
 
 
-def test_aot_extended_slice_captures_nested_entry_blocks() -> None:
+def test_aot_slice_reordering_moves_each_comment_once() -> None:
+    doc = tomlrt.loads(
+        td("""
+        # about a
+        [[items]] # a
+        n = 1
+
+        [[items]]
+        n = 2
+
+        [[items]]
+        n = 3""")
+    )
+    items = doc.aot("items")
+    a, b, c = items
+    items[:] = [c, b, a]
+    assert [x is y for x, y in zip(items, (c, b, a), strict=True)] == [True] * 3
+    assert tomlrt.dumps(doc) == td("""
+        [[items]]
+        n = 3
+
+        [[items]]
+        n = 2
+
+        # about a
+        [[items]] # a
+        n = 1
+        """)
+    items[:] = [entry for entry in items if entry is not c]
+    assert items[0] is b
+    assert items[1] is a
+    assert tomlrt.dumps(doc) == td("""
+        [[items]]
+        n = 2
+
+        # about a
+        [[items]] # a
+        n = 1
+        """)
+
+
+def test_emptied_table_keeps_the_comments_of_its_last_key() -> None:
+    doc = tomlrt.loads("# about\n[a.b] # c\nk = 1\n\n[[rows]]\nv = 1\n")
+    del doc["a"]["b"]
+    doc["a"]["sub"] = Table.section({"x": 1})
+    del doc["a"]["sub"]
+    assert tomlrt.dumps(doc) == td("""
+        # about
+        [a] # c
+
+        [[rows]]
+        v = 1
+        """)
+    doc.aot("rows").append(doc.pop("a"))
+    assert tomlrt.dumps(doc) == td("""
+        [[rows]]
+        v = 1
+
+        # about
+        [[rows]] # c
+        """)
+
+
+def test_aot_repeated_body_takes_the_replaced_comments_once() -> None:
+    doc = tomlrt.loads("# old\n[[items]] # eol\nn = 1\n")
+    entry = Table.section({"n": 2})
+    doc.aot("items")[0:1] = [entry, entry]
+    assert tomlrt.dumps(doc) == td("""
+        # old
+        [[items]] # eol
+        n = 2
+
+        [[items]]
+        n = 2
+        """)
+
+
+def test_aot_entry_copied_from_its_own_document_matches_its_siblings() -> None:
+    doc = tomlrt.loads("v = 1\n\n  [[items]]\n    n = 1\n")
+    doc.aot("items").append(doc)
+    assert tomlrt.dumps(doc) == td("""
+        v = 1
+
+          [[items]]
+            n = 1
+
+          [[items]]
+        v = 1
+
+          [[items.items]]
+            n = 1
+        """)
+
+
+def test_failed_aot_slice_leaves_every_entry_attached() -> None:
+    doc = tomlrt.loads("[[items]]\nn = 1\n\n[[items]]\nn = 2\n")
+    items = doc.aot("items")
+    with pytest.raises(ValueError, match="integer string conversion"):
+        items[:] = [{"n": _UNPRINTABLE_INT}, {"n": 3}]
+    items[1]["n"] = 4
+    out = tomlrt.dumps(doc)
+    assert out == td("""
+        [[items]]
+
+        [[items]]
+        n = 4
+        """)
+    assert _reparses(out) == doc.to_dict()
+
+
+def test_aot_extended_slice_reorders_nested_entry_blocks() -> None:
     doc = tomlrt.loads(
         td("""
         [[items]] # first
@@ -3779,9 +3894,9 @@ def test_aot_extended_slice_captures_nested_entry_blocks() -> None:
         """)
     )
     items = doc.aot("items")
-    displaced = items[0].aot("sub")
+    nested = items[0].aot("sub")
     items[::-1] = items
-    displaced[0]["n"] = 99
+    nested[0]["n"] = 99
     out = tomlrt.dumps(doc)
     assert out == td("""
         [[items]] # second
@@ -3794,7 +3909,7 @@ def test_aot_extended_slice_captures_nested_entry_blocks() -> None:
         x = 0x01
 
         [[items.sub]]
-        n = 0x11 # one
+        n = 99 # one
         """)
     assert _reparses(out) == doc.to_dict()
 

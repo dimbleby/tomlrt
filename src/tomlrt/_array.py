@@ -676,11 +676,18 @@ class AoT(_ViewBase, list["Table"]):
         entries = list(values)
         for entry in entries:
             _require_mapping(entry, label="AoT entry")
+        seen: set[int] = set()
         for i, entry in enumerate(entries):
             _container._validate_mapping_items(entry, inline_only=False)  # noqa: SLF001
-            independent = _container._independent_of(entry, self)  # noqa: SLF001
-            assert isinstance(independent, Mapping)
-            entries[i] = independent
+            body = _container._independent_of(entry, self)  # noqa: SLF001
+            if self._layout_root is not None:
+                body = _container._snapshot(body, self)  # noqa: SLF001
+                if id(body) in seen:
+                    # The first occurrence may become an entry, and be changed.
+                    body = _container._copy_input(body)  # noqa: SLF001
+                seen.add(id(body))
+            assert isinstance(body, Mapping)
+            entries[i] = body
         return entries
 
     def _append_validated(self, entry: Mapping[str, TomlInput]) -> Table:
