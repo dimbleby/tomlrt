@@ -572,16 +572,21 @@ class Container(_ViewBase, dict[str, Any]):
         if key in self and self[key] is value:
             return
         if capture is None and not isinstance(value, SCALAR_TYPES):
-            value = _independent_of(value, self)
+            if is_structural(value) and value._layout_root is not None:  # noqa: SLF001
+                # A single layout has no competing claims. Only an ancestor
+                # needs a snapshot before the edit changes its contents.
+                if _layout_ops.contains(value, self):
+                    value = _copy_input(value)
+            else:
+                value = _independent_of(value, self)
         if self._needs_layout:
             dict.__setitem__(self, key, value)
             return
         if self._inline:
             self._inline_setitem(key, value)
             return
-        if is_structural(value):
-            if isinstance(value, AoT) and value._layout_root is None:  # noqa: SLF001
-                # Empty factories have no entries to capture before replacement.
+        if is_structural(value) and value._layout_root is None:  # noqa: SLF001
+            if isinstance(value, AoT):
                 if value:
                     _layout_ops.attach_aot(self, key, value, capture)
                     return
