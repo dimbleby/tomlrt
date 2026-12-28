@@ -85,7 +85,7 @@ from tomlrt._values import (
     make_keyparts,
     retarget_value_newlines,
 )
-from tomlrt._view import _View, is_inline_value, is_structural
+from tomlrt._view import View, _ViewBase, is_inline_value, is_structural
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -111,7 +111,7 @@ _T = TypeVar("_T")
 _MISSING = object()
 
 
-class Container(_View, dict[str, Any]):
+class Container(_ViewBase, dict[str, Any]):
     """Dict-typed base for `Document` and `Table` views.
 
     Reads are pure dict operations. Section mutations use `_bindings`,
@@ -134,19 +134,12 @@ class Container(_View, dict[str, Any]):
     def _view_children(self) -> Iterator[object]:
         return iter(dict.values(self))
 
-    @override
-    def _reset_displaced(self) -> None:
-        # The displacement root decides which internal bindings survive.
-        # Per-node reset only forgets document-level attachment.
-        assert self._inline
-        self._layout_root = None
-
     def __init__(self) -> None:
         super().__init__()
         self._layout_root: Document | None = None
         self._name = ""
         self._inline = False
-        self._host: Array | AoT | Container | None = None
+        self._host: View | None = None
         self._bindings: dict[str, KVSlot] = {}
         self._header: StructuralHeaderSlot | None = None
         self._body_tail: Slot | None = None
@@ -399,7 +392,7 @@ class Container(_View, dict[str, Any]):
         self,
         *,
         layout_root: Document | None,
-        parent: Container | AoT | Array | None,
+        parent: View | None,
         name: str | None,
     ) -> None:
         """Set the three common attachment fields shared by every Container.
@@ -1465,7 +1458,7 @@ def _copy_input(value: TomlInput, memo: dict[int, object] | None = None) -> Toml
     return [_copy_input(child, memo) for child in value]
 
 
-def _independent_of(value: TomlInput, site: Container | AoT | Array) -> TomlInput:
+def _independent_of(value: TomlInput, site: View) -> TomlInput:
     """``value``, or a copy if it holds ``site`` and ``site`` is detached.
 
     A table has one place, so storing the original would take the table being
@@ -1476,13 +1469,13 @@ def _independent_of(value: TomlInput, site: Container | AoT | Array) -> TomlInpu
     return _copy_input(value) if detached and _holds(value, site) else value
 
 
-def _holds(value: TomlInput, site: Container | AoT | Array) -> bool:
+def _holds(value: TomlInput, site: View) -> bool:
     """Whether validated ``value`` contains ``site``."""
     if value is site:
         return True
     if isinstance(value, SCALAR_TYPES):
         return False
-    if isinstance(value, _View) and value._layout_root is not None:  # noqa: SLF001
+    if isinstance(value, View) and value._layout_root is not None:  # noqa: SLF001
         return _layout_ops.contains(value, site)
     if isinstance(value, list):
         for child in value:
@@ -1529,7 +1522,7 @@ def _collect_private_roots(value: object, found: dict[int, Document]) -> None:
     Plain containers and rootless factories can borrow views from other
     documents, including inline descendants of a removed section.
     """
-    if isinstance(value, _View):
+    if isinstance(value, View):
         root = value._layout_root  # noqa: SLF001
         if root is not None:
             if root._detached_root is not None:  # noqa: SLF001

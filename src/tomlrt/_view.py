@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from tomlrt._container import Container, Document
 
 
-class _View:
+class _ViewBase:
     """Base for a live view; the subclasses own all the storage.
 
     ``_layout_root`` — the document a view reads and writes through, or
@@ -75,20 +75,20 @@ class _View:
         """
         raise NotImplementedError
 
-    def _reset_displaced(self) -> None:
-        """Detach this view because its backing CST is going away.
 
-        A no-op for views whose attachment is rebuilt by the caller
-        (an `AoT`'s entries are re-rooted wholesale), overridden by
-        those that must forget the value they resolve against.
-        """
+# The concrete union exposes subclass slots to type checkers.
+# The shared base recognises the same views without runtime imports.
+if TYPE_CHECKING:
+    View = Container | AoT | Array
+else:
+    View = _ViewBase
 
 
 def is_inline_value(v: object) -> TypeGuard[Container | Array]:
     """True iff ``v`` is an inline value view — an `Array` or inline `Table`."""
-    return isinstance(v, _View) and v._inline  # noqa: SLF001
+    return isinstance(v, View) and v._inline  # noqa: SLF001
 
 
 def is_structural(v: object) -> TypeGuard[Container | AoT]:
     """True iff ``v`` is a section-style view — a section `Table` or an `AoT`."""
-    return isinstance(v, _View) and not v._inline  # noqa: SLF001
+    return isinstance(v, View) and not v._inline  # noqa: SLF001
