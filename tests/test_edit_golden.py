@@ -6770,7 +6770,18 @@ def test_install_a_popped_orphan_into_its_own_descendant() -> None:
 
 
 def test_an_emptied_root_and_its_former_child_both_stay_live() -> None:
-    doc = tomlrt.loads("[root.a]\nb.c = 1\n\n[root.a.e]\nq = 1\n\n[dest]\nz = 0\n")
+    doc = tomlrt.loads(
+        td("""
+        [root.a]
+        b.c = 1
+
+        [root.a.e]
+        q = 1
+
+        [dest]
+        z = 0
+        """)
+    )
     orphan = doc.pop("root")
 
     child = orphan.pop("a")

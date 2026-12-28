@@ -820,7 +820,15 @@ def test_serializing_mapping_does_not_copy_scalar_payloads() -> None:
 
 
 def test_deepcopy_keeps_a_document_connected_to_its_views() -> None:
-    doc = tomlrt.loads("a.x = 1\n[s]\nxs = [{ n = 1 }]\n[[rows]]\nn = 1\n")
+    doc = tomlrt.loads(
+        td("""
+        a.x = 1
+        [s]
+        xs = [{ n = 1 }]
+        [[rows]]
+        n = 1
+        """)
+    )
     # Leave the keys in a different order from the file.
     doc["a"] = doc.pop("a")
     s = doc.table("s")
@@ -839,7 +847,12 @@ def test_deepcopy_follows_a_scalar_back_to_the_views_that_hold_it() -> None:
         owners: list[object]
 
     n = Linked(1)
-    doc = tomlrt.loads("[s]\nxs = [0]\n")
+    doc = tomlrt.loads(
+        td("""
+        [s]
+        xs = [0]
+        """)
+    )
     s, xs = doc.table("s"), doc.table("s").array("xs")
     xs[0] = n
     n.owners = [doc, s, xs]
