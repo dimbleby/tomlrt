@@ -15,7 +15,6 @@ from tomlrt._container import Container, Table, _reorder_dict_storage
 from tomlrt._layout_ops import (
     _advance_body_tail,
     _bind_aot,
-    _clone_entry_slots,
     extract_subtree_slots,
     owned_slots,
 )
@@ -282,13 +281,7 @@ def populate_extracted_document(doc: Document, src_table: Container) -> None:
 
 def populate_cloned_document(doc: Document, source: Document) -> None:
     """Clone a whole document's CST and its already-separated file envelope."""
-    slots, _head = _clone_entry_slots(
-        owned_slots(source),
-        head_is_aot=False,
-        src_depth=0,
-        target_prefix=(),
-        dst_newline=None,
-    )
+    slots = [slot.clone() for slot in owned_slots(source)]
     stitch_run(None, slots, None)
     _assemble_document(
         doc,
