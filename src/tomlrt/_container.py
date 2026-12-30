@@ -26,7 +26,7 @@ if sys.version_info >= (3, 12):
 else:  # pragma: no cover -- backport for Python < 3.12
     from typing_extensions import override
 
-from tomlrt import _inline_ops, _layout, _layout_ops
+from tomlrt import _inline_ops, _layout, _layout_ops, _reorder
 from tomlrt._comma_comments import (
     CommaEolView,
     CommaLeadingBlockView,
@@ -674,9 +674,7 @@ class Container(_ViewBase, dict[str, Any]):
             if not self._needs_layout:
                 _inline_ops.reorder_inline(self, new_order)
         else:
-            new_order = _layout_ops.sort_container(
-                self, current, key=key, reverse=reverse
-            )
+            new_order = _reorder.sort_container(self, current, key=key, reverse=reverse)
         if new_order != current:
             _reorder_dict_storage(self, new_order)
 

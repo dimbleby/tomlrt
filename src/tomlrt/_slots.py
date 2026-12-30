@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from tomlrt._container import Container
+    from tomlrt._container import Container, Document
     from tomlrt._values import Value
 
 if sys.version_info >= (3, 12):
@@ -446,14 +446,43 @@ def retarget_slot_newlines(slot: Slot, target: str) -> None:
         retarget_value_newlines(slot.value, target)
 
 
+def link_run_between(
+    prev: Slot | None, run: Sequence[Slot], nxt: Slot | None, doc: Document
+) -> None:
+    """Link ``run``, in order, between ``prev`` and ``nxt`` in ``doc``.
+
+    `stitch_run` does the linking and the order-key stamping; this adds
+    the document's own ends, which it knows nothing about. A ``prev`` or
+    ``nxt`` of ``None`` names one of those ends, so the run — which may
+    be empty, leaving the two ends to meet — takes it over.
+    """
+    stitch_run(prev, run, nxt)
+    if prev is None:
+        doc._head = run[0] if run else nxt  # noqa: SLF001
+    if nxt is None:
+        doc._tail = run[-1] if run else prev  # noqa: SLF001
+
+
+def terminate_unless_tail(slot: Slot, doc: Document) -> None:
+    """Ensure ``slot`` has a trailing newline, unless it is now the doc tail.
+
+    The last line of a file may lack one, and keeps it that way only while
+    it is last.
+    """
+    if slot is not doc._tail:  # noqa: SLF001
+        ensure_terminator(slot, doc._newline)  # noqa: SLF001
+
+
 __all__ = [
     "KVSlot",
     "Slot",
     "StructuralHeaderSlot",
     "ensure_terminator",
     "leading_at",
+    "link_run_between",
     "retarget_separator",
     "retarget_slot_newlines",
     "stitch_run",
     "synthetic_header",
+    "terminate_unless_tail",
 ]
