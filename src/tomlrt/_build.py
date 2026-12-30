@@ -12,11 +12,11 @@ from typing import TYPE_CHECKING
 from tomlrt._array import AoT, Array
 from tomlrt._comment_text import _split_preamble
 from tomlrt._container import Container, Table, _reorder_dict_storage
+from tomlrt._layout import owned_slots
 from tomlrt._layout_ops import (
     _advance_body_tail,
     _bind_aot,
     extract_subtree_slots,
-    owned_slots,
 )
 from tomlrt._slots import KVSlot, StructuralHeaderSlot, stitch_run
 from tomlrt._validator import (

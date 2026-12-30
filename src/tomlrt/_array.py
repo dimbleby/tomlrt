@@ -12,7 +12,7 @@ if sys.version_info >= (3, 12):
 else:  # pragma: no cover -- backport for Python < 3.12
     from typing_extensions import override
 
-from tomlrt import _container, _layout_ops
+from tomlrt import _container, _layout, _layout_ops
 from tomlrt._array_comments import _ArrayAdapter
 from tomlrt._comma_comments import (
     CommaEolView,
@@ -259,7 +259,7 @@ class Array(_ViewBase, list[Any]):
             self._value,
             nl=self._doc_newline,
             options=resolved,
-            host=_container._host_kv_slot(self),  # noqa: SLF001
+            host=_layout.host_kv_slot(self),
         )
 
     def set_multiline(self, *, multiline: bool, indent: int = 4) -> Array:
@@ -280,7 +280,7 @@ class Array(_ViewBase, list[Any]):
             multiline=multiline,
             nl=self._doc_newline,
             indent=_prepare_indent(indent) if multiline else "",
-            host=_container._host_kv_slot(self),  # noqa: SLF001
+            host=_layout.host_kv_slot(self),
         )
         return self
 

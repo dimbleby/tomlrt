@@ -26,7 +26,7 @@ if sys.version_info >= (3, 12):
 else:  # pragma: no cover -- backport for Python < 3.12
     from typing_extensions import override
 
-from tomlrt import _inline_ops, _layout_ops
+from tomlrt import _inline_ops, _layout, _layout_ops
 from tomlrt._comma_comments import (
     CommaEolView,
     CommaLeadingBlockView,
@@ -87,7 +87,6 @@ from tomlrt._view import (
     View,
     _ViewBase,
     can_adopt,
-    is_inline_value,
     is_structural,
     reset_displaced_views,
 )
@@ -160,7 +159,7 @@ class Container(_ViewBase, dict[str, Any]):
         if self._host is None:
             return ()
         names: list[str] = []
-        host = _layout_ops._nearest_header_host(self, names)  # noqa: SLF001
+        host = _layout.nearest_header_host(self, names)
         names.reverse()
         header = host._header  # noqa: SLF001
         return (header.key_path if header is not None else ()) + tuple(names)
@@ -317,7 +316,7 @@ class Container(_ViewBase, dict[str, Any]):
         if kind is _Kind.INLINE_ROOT:
             assert self._value is not None
             format_inline_root(
-                self._value, nl=nl, options=resolved, host=_host_kv_slot(self)
+                self._value, nl=nl, options=resolved, host=_layout.host_kv_slot(self)
             )
             return
         if kind in (_Kind.INLINE_FACTORY, _Kind.INLINE_DOTTED_INNER):
@@ -333,7 +332,7 @@ class Container(_ViewBase, dict[str, Any]):
         if whole_document:
             assert isinstance(self, Document)
             head_blank_cap = 0 if self._preamble else 1
-        for slots, owns_adjacent_gaps in self._format_scopes():
+        for slots, owns_adjacent_gaps in _layout.format_scopes(self):
             format_slots(
                 slots,
                 nl=nl,
@@ -349,32 +348,6 @@ class Container(_ViewBase, dict[str, Any]):
             self._trailing = format_document_trailing(
                 self._trailing, nl=nl, options=resolved
             )
-
-    def _format_scopes(self) -> Iterator[tuple[list[Slot], bool]]:
-        """The disjoint slot runs `format` canonicalises, and who owns each gap.
-
-        A header-bearing receiver is one run: its own block, complete
-        with its subtree. An implicit one owns only the outer-hosted
-        dotted keys that spell it -- lines in someone else's block, so
-        it does not own the gaps between them -- and contributes its
-        first header-bearing descendants as runs of their own.
-        """
-        implicit = self._kind is _Kind.IMPLICIT_SECTION
-        if not implicit:
-            yield _layout_ops.owned_slots(self), True
-            return
-        yield _layout_ops.dotted_kvs(self), False
-        pending: list[Container] = [self]
-        while pending:
-            for child in pending.pop().values():
-                if _is_section(child):
-                    if child._header is None:  # noqa: SLF001
-                        pending.append(child)
-                    else:
-                        yield _layout_ops.owned_slots(child), True
-                elif isinstance(child, AoT):
-                    for entry in child:
-                        yield _layout_ops.owned_slots(entry), True
 
     def _wire(
         self,
@@ -735,7 +708,7 @@ class Container(_ViewBase, dict[str, Any]):
         For an unattached factory, this inspects layout its inputs already
         have, not headers that would be synthesized on attachment.
         """
-        return _layout_ops.binding_has_header(self, key)
+        return _layout.binding_has_header(self, key)
 
     # Broader than dict's union signature by design: mutation accepts the same
     # keys/getitem objects and key-value iterables as dict.update().
@@ -1387,25 +1360,6 @@ invariant container generics (a `list[int]` is not assignable to
 `list[TomlInput]`). Invalid elements are rejected at runtime when
 the value is assigned.
 """
-
-
-def _host_kv_slot(view: Array | Container) -> KVSlot | None:
-    """The KV slot whose value subtree contains ``view``, or ``None``.
-
-    Climbs ``_host`` -- the one field naming whichever view holds this
-    one -- to the outermost value view held by a section/document
-    container, then reads that container's index in O(depth). ``None``
-    only when ``view`` is detached.
-    """
-    if view._layout_root is None:  # noqa: SLF001
-        return None
-    cur: Array | Container = view
-    up = cur._host  # noqa: SLF001
-    while is_inline_value(up):
-        cur = up
-        up = cur._host  # noqa: SLF001
-    assert isinstance(up, Container), "internal: attached value has no host container"
-    return up._bindings[cur._name]  # noqa: SLF001
 
 
 __all__ = ["AoT", "Array", "Container", "Document", "Table", "TomlInput"]

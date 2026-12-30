@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from tomlrt._array import AoT
 from tomlrt._container import Table
-from tomlrt._layout_ops import has_dotted_kvs
+from tomlrt._layout import has_dotted_kvs
 
 if TYPE_CHECKING:
     from typing import Protocol

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from tomlrt import _container
+from tomlrt import _container, _layout
 from tomlrt._comma_ops import (
     _value_indent,
     _value_newline,
@@ -231,14 +231,13 @@ def set_inline_multiline(root: Container, *, multiline: bool, indent: str) -> No
     """
     iv = root._value  # noqa: SLF001
     assert iv is not None
-    from tomlrt._container import _host_kv_slot  # noqa: PLC0415
 
     set_comma_value_multiline(
         iv,
         multiline=multiline,
         nl=root._doc_newline,  # noqa: SLF001
         indent=indent,
-        host=_host_kv_slot(root),
+        host=_layout.host_kv_slot(root),
     )
 
 

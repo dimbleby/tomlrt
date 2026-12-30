@@ -12,7 +12,7 @@ import tomli
 import tomlrt
 from _helpers import reparses, td
 from tomlrt import TOMLError, _format
-from tomlrt._container import _host_kv_slot
+from tomlrt._layout import host_kv_slot
 from tomlrt._slots import KVSlot
 
 if TYPE_CHECKING:
@@ -2218,7 +2218,7 @@ def test_host_kv_slot_resolves_a_top_level_array() -> None:
         b = [2, 3]
     """)
     )
-    slot = _host_kv_slot(doc.array("b"))
+    slot = host_kv_slot(doc.array("b"))
     assert isinstance(slot, KVSlot)
     assert slot.key_path == ("b",)
 
@@ -2228,7 +2228,7 @@ def test_host_kv_slot_resolves_a_nested_inline_table() -> None:
     # The nested inline table `c` and the array `b` both hang off the
     # single KV slot `a`, reached by climbing their parent chains.
     for view in (doc.table("a").table("c"), doc.table("a").array("b")):
-        slot = _host_kv_slot(view)
+        slot = host_kv_slot(view)
         assert isinstance(slot, KVSlot)
         assert slot.key_path == ("a",)
 
@@ -2240,14 +2240,14 @@ def test_host_kv_slot_resolves_a_dotted_key_array() -> None:
           a = [1, 2]
     """)
     )
-    slot = _host_kv_slot(doc.table("s").array("a"))
+    slot = host_kv_slot(doc.table("s").array("a"))
     assert isinstance(slot, KVSlot)
     assert slot.key_path == ("a",)
     assert slot.host_path == ("s",)
 
 
 def test_host_kv_slot_none_when_detached() -> None:
-    assert _host_kv_slot(tomlrt.Array([1, 2])) is None
+    assert host_kv_slot(tomlrt.Array([1, 2])) is None
 
 
 def test_host_kv_slot_resolves_an_inline_array_element() -> None:
@@ -2258,7 +2258,7 @@ def test_host_kv_slot_resolves_an_inline_array_element() -> None:
     element = doc.array("outer").table(0)
     nested = element.array("nested")
     for view in (element, nested):
-        slot = _host_kv_slot(view)
+        slot = host_kv_slot(view)
         assert isinstance(slot, KVSlot)
         assert slot.key_path == ("outer",)
 
