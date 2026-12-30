@@ -391,6 +391,29 @@ class InlineTableValue(CommaValue[InlineTableEntry]):
         entry._order = self.items[-2]._order + 1 if len(self.items) > 1 else 0  # noqa: SLF001
         self._key_index[entry.key_path] = entry
 
+    def forget_entries(self, indices: list[int]) -> None:
+        """Unindex entries before their positions are spliced out."""
+        for index in indices:
+            del self._key_index[self.items[index].key_path]
+        if not self._key_index:
+            self._key_index.clear()
+
+    def shorten_key(self, entry: InlineTableEntry, depth: int) -> None:
+        """Rebind an entry to its dotted prefix without changing its position."""
+        del self._key_index[entry.key_path]
+        entry.key_parts = entry.key_parts[:depth]
+        entry.key_seps = entry.key_seps[: depth - 1]
+        entry.key_path = entry.key_path[:depth]
+        self._key_index[entry.key_path] = entry
+
+    def transfer_order(
+        self, positions: list[int], incoming: list[InlineTableEntry]
+    ) -> None:
+        """Give incoming entries the labels of their destinations before reorder."""
+        labels = [self.items[pos]._order for pos in positions]  # noqa: SLF001
+        for entry, order in zip(incoming, labels, strict=True):
+            entry._order = order  # noqa: SLF001
+
     def reindex(self) -> None:
         """Rebuild key bindings and physical order after copying or reordering."""
         self._key_index = {}
