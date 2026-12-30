@@ -34,6 +34,12 @@ if TYPE_CHECKING:
     from tomlrt._values import Value
 
 
+def _default_entry(key: str, value: Value) -> InlineTableEntry:
+    """Spell a new inline entry when there is no existing layout to match."""
+    path = (key,)
+    return InlineTableEntry(value, make_keyparts(path), (), path, " ", " ", ", ")
+
+
 def build_value(v: object, nl: str, key: str | None = None) -> Value:
     """Validate and build syntax alone, preserving any existing inline layout."""
     node = scalar_node(v)
@@ -59,21 +65,9 @@ def build_value(v: object, nl: str, key: str | None = None) -> Value:
         )
     elif isinstance(v, Mapping):
         items = [(_validate_key(raw_key), sub) for raw_key, sub in _mapping_items(v)]
-        entries: list[InlineTableEntry] = []
-        for child_key, sub in items:
-            key_path = (child_key,)
-            entries.append(
-                InlineTableEntry(
-                    build_value(sub, nl, child_key),
-                    make_keyparts(key_path),
-                    (),
-                    key_path,
-                    " ",
-                    " ",
-                    ", ",
-                )
-            )
-        value = InlineTableValue(entries)
+        value = InlineTableValue(
+            [_default_entry(k, build_value(sub, nl, k)) for k, sub in items]
+        )
     else:
         raise TypeError(unrepresentable_message(v, key))
     value.end_single_line()
@@ -167,16 +161,7 @@ def _populate_inline_table(
 
     for k, sub in items:
         sub_cst, sub_dec = build_live_value(sub, layout_root, table, k)
-        key_path = (k,)
-        entry = InlineTableEntry(
-            sub_cst,
-            make_keyparts(key_path),
-            (),
-            key_path,
-            " ",
-            " ",
-            ", ",
-        )
+        entry = _default_entry(k, sub_cst)
         val.items.append(entry)
         val.record_entry(entry)
         dict.__setitem__(table, k, sub_dec)
