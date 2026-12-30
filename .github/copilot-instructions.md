@@ -262,8 +262,9 @@ them. Read roughly in this order:
   walk its views directly during transplantation, including inline descendants.
   Internal hot-path conventions:
   - **Headed containers (`Document`, `SECTION`)** maintain `_body_tail`
-    in O(1) directly from contiguous body links (`_advance_body_tail` /
-    `_repair_body_tail_on_unlink`).
+    in O(1) directly from contiguous body links (`Container._advance_body_tail` /
+    `_layout_ops._repair_body_tail_on_unlink`). Parsing in source order
+    sets the tail directly.
   - **Implicit containers (`IMPLICIT_SECTION`)** store nothing about their
     layout. `_iter_dotted_kvs` finds the dotted keys that spell one, in an
     enclosing body, by descending through its headerless children.
