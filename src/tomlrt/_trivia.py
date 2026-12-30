@@ -91,6 +91,15 @@ def separator_end(leading: str) -> int:
     return leading.rfind("\n", 0, None if comment < 0 else comment) + 1
 
 
+def leading_comment_block(leading: str) -> str:
+    return strip_trailing_ws(leading[separator_end(leading) :])
+
+
+def with_leading_comment_block(leading: str, block: str) -> str:
+    separator = separator_end(leading)
+    return leading[:separator] + block + trailing_ws(leading)
+
+
 def leading_ws(t: str) -> str:
     """The leading inline-whitespace run of ``t`` (possibly empty)."""
     return t[: len(t) - len(t.lstrip(_WS))]
@@ -154,6 +163,7 @@ def emptied_bracket_pad(opening: str, closing: str) -> str:
 
 __all__ = [
     "emptied_bracket_pad",
+    "leading_comment_block",
     "leading_has_blank_line",
     "leading_ws",
     "newline_at",
@@ -164,4 +174,5 @@ __all__ = [
     "split_lines",
     "strip_trailing_ws",
     "trailing_ws",
+    "with_leading_comment_block",
 ]
