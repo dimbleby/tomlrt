@@ -117,8 +117,10 @@ them. Read roughly in this order:
   subclass that forgets to implement it raise rather than silently fall
   back to `dict` / `list` copying, which would drag the whole source
   document along. It imports nothing, so a
-  traversal in `_layout_ops` can recognise and walk a view without a
-  deferred import of the three concrete classes.
+  traversal can recognise and walk a view without a deferred import of
+  the three concrete classes. `contains`, `retarget_views`,
+  `reset_displaced_views` and `can_adopt` operate on logical ownership
+  independently of the slot stream.
 - **`_paths.py`** — key-path argument parsing and validation
   (the `t["a", "b"]` / `t[("a", "b")]` shapes used by the public
   API).
@@ -396,7 +398,7 @@ wrong.
 - **An edit reads its inputs as it goes.** That is safe because it disturbs
   only the tables that contain the edit site: others may be detached, but
   whole. `_snapshot` copies the former before a structural edit begins.
-  A detached root is free to move (`_can_adopt`) until it is first stored;
+  A detached root is free to move (`can_adopt`) until it is first stored;
   after that it has an owner, so a second occurrence is copied.
 - **A comma-value gap has one owner**: the item before it, or `opening` at
   the head. Everything up to its first newline, and any comma alone on a

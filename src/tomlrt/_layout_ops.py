@@ -50,7 +50,13 @@ from tomlrt._values import (
     make_keyparts,
     respell_key_prefix,
 )
-from tomlrt._view import View, is_inline_value, is_structural
+from tomlrt._view import (
+    can_adopt,
+    contains,
+    is_structural,
+    reset_displaced_views,
+    retarget_views,
+)
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -64,7 +70,7 @@ if TYPE_CHECKING:
 
     from _typeshed import SupportsRichComparison
 
-    from tomlrt._array import AoT, Array
+    from tomlrt._array import AoT
     from tomlrt._container import Container, Document, Table, TomlInput
     from tomlrt._slots import Slot
     from tomlrt._values import InlineTableEntry, Value
@@ -737,46 +743,6 @@ def _transplant_to_orphan(
     orphan._detached_root = val  # noqa: SLF001
 
 
-def retarget_views(root: View, doc: Document | None) -> None:
-    """Change a subtree's document without disturbing internal bindings.
-
-    Resume each parent's child iterator after its child's whole subtree.
-    Scalars are skipped, and the pending stack grows only with depth.
-    """
-    root._layout_root = doc  # noqa: SLF001
-    pending = [root._view_children()]  # noqa: SLF001
-    while pending:
-        for node in pending[-1]:
-            if isinstance(node, View):
-                node._layout_root = doc  # noqa: SLF001
-                pending.append(node._view_children())  # noqa: SLF001
-                break
-        else:
-            pending.pop()
-
-
-def reset_displaced_views(root: object) -> None:
-    """Detach an inline root removed from its current materialised owner.
-
-    A CST-owning root becomes adoptable while keeping its descendants
-    bound to their existing occurrences. A CST-less dotted navigator
-    becomes a factory and frees each child CST component independently.
-    """
-    if not isinstance(root, View):
-        return
-    assert is_inline_value(root), "structural views are orphaned with their slots"
-    pending: list[Container | Array] = [root]
-    while pending:
-        current = pending.pop()
-        current._host = None  # noqa: SLF001
-        if current._value is not None:  # noqa: SLF001
-            retarget_views(current, None)
-        else:
-            current._layout_root = None  # noqa: SLF001
-            children = current._view_children()  # noqa: SLF001
-            pending.extend(child for child in children if is_inline_value(child))
-
-
 # ---------------------------------------------------------------------------
 # Private helpers
 # ---------------------------------------------------------------------------
@@ -953,19 +919,6 @@ def _child_header_anchor(parent: Container, place: Place | None = None) -> Slot 
     ):
         tail = _block_tail(header.container)
     return tail
-
-
-def contains(view: View, other: View) -> bool:
-    """Whether ``other`` is ``view`` or lies within it.
-
-    Paths cannot tell: every entry of an array of tables shares one.
-    """
-    cur: View | None = other
-    while cur is not None:
-        if cur is view:
-            return True
-        cur = cur._host  # noqa: SLF001
-    return False
 
 
 def _block_tail(headed: Container) -> Slot:
@@ -1689,7 +1642,7 @@ def _install_entry(
     assert parent is not None
     path = (*parent._path, aot._name)  # noqa: SLF001
     section = body if _container._is_section(body) else None  # noqa: SLF001
-    free = section is not None and _container._can_adopt(section)  # noqa: SLF001
+    free = section is not None and can_adopt(section)
     table = section if free else _container.Table()
     assert isinstance(table, _container.Table)
     own_header: StructuralHeaderSlot | None = None
@@ -2112,6 +2065,5 @@ __all__ = [
     "install_layout",
     "renormalise_aot_order",
     "replacing",
-    "retarget_views",
     "sort_container",
 ]

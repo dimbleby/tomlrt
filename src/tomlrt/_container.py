@@ -85,7 +85,16 @@ from tomlrt._values import (
     make_keyparts,
     retarget_value_newlines,
 )
-from tomlrt._view import View, _ViewBase, is_inline_value, is_structural
+from tomlrt._view import (
+    View,
+    _ViewBase,
+    can_adopt,
+    contains,
+    is_inline_value,
+    is_structural,
+    reset_displaced_views,
+    retarget_views,
+)
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -597,7 +606,7 @@ class Container(_ViewBase, dict[str, Any]):
             _layout_ops.attach_aot(self, key, value, place)
         else:
             _layout_ops.install_layout(
-                self, key, value, move=_can_adopt(value), place=place
+                self, key, value, move=can_adopt(value), place=place
             )
 
     def _replace_with_inline(self, key: str, value: TomlInput) -> None:
@@ -616,7 +625,7 @@ class Container(_ViewBase, dict[str, Any]):
         slot = self._bindings[key]
         slot.value = cst
         dict.__setitem__(self, key, decoded)
-        _layout_ops.reset_displaced_views(old)
+        reset_displaced_views(old)
 
     @override
     def __delitem__(self, key: str) -> None:
@@ -778,7 +787,7 @@ class Container(_ViewBase, dict[str, Any]):
             # stop resolving against the entry it no longer owns.
             # ``__setitem__`` has already returned if the new value *is*
             # the old one.
-            _layout_ops.reset_displaced_views(dict.__getitem__(self, key))
+            reset_displaced_views(dict.__getitem__(self, key))
             _inline_ops.overwrite_entry(self, key, cst)
         else:
             _inline_ops.append_entry(self, key, cst)
@@ -790,7 +799,7 @@ class Container(_ViewBase, dict[str, Any]):
         # A held view of the deleted entry must stop resolving against
         # the CST it no longer owns, or a later write through it would
         # resurrect the key beside whatever replaced it.
-        _layout_ops.reset_displaced_views(dict.__getitem__(self, key))
+        reset_displaced_views(dict.__getitem__(self, key))
         _inline_ops.delete_entry(self, key)
         dict.__delitem__(self, key)
 
@@ -1391,7 +1400,7 @@ def _snapshot(value: TomlInput, site: Container | AoT) -> TomlInput:
         return value
     factory = isinstance(value, View)
     if isinstance(value, View) and not value._needs_layout:  # noqa: SLF001
-        return _copy_input(value) if _layout_ops.contains(value, site) else value
+        return _copy_input(value) if contains(value, site) else value
     if isinstance(value, list):
         items: list[Any] = [_snapshot(child, site) for child in value]
         if not factory:
@@ -1424,7 +1433,7 @@ def _holds(value: TomlInput, site: View) -> bool:
     if isinstance(value, SCALAR_TYPES):
         return False
     if isinstance(value, View) and value._layout_root is not None:  # noqa: SLF001
-        return _layout_ops.contains(value, site)
+        return contains(value, site)
     if isinstance(value, list):
         for child in value:
             if _holds(child, site):
@@ -1462,12 +1471,6 @@ def _is_section(v: object) -> TypeGuard[Container]:
 def _is_inline_table(v: object) -> TypeGuard[Container]:
     """True iff ``v`` is an inline Container."""
     return isinstance(v, Container) and v._inline  # noqa: SLF001
-
-
-def _can_adopt(value: Container | AoT) -> bool:
-    """Whether a structural ``value`` is free to move rather than be copied."""
-    root = value._layout_root  # noqa: SLF001
-    return value._host is None if root is None else root._detached_root is value  # noqa: SLF001
 
 
 def _has_extractable_layout(data: Mapping[str, object]) -> TypeGuard[Table]:
@@ -1652,7 +1655,7 @@ def _synth_value(
 
             return value, _decode_value(value, layout_root, host, name)
         v._name = name or ""  # noqa: SLF001
-        _layout_ops.retarget_views(v, layout_root)
+        retarget_views(v, layout_root)
         cst, view = value, v
     elif isinstance(v, (dict, Mapping)):
         cst, view = _populate_inline_table(
