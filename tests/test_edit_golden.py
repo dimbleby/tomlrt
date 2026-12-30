@@ -2325,7 +2325,10 @@ def test_popitem_is_lifo() -> None:
         c = 3
         """)
     )
-    assert doc.popitem() == ("c", 3)
+    item = doc.popitem()
+    assert item == ("c", 3)
+    key, value = item
+    assert (key, value) == ("c", 3)
     assert doc.popitem() == ("b", 2)
     out = tomlrt.dumps(doc)
     assert out == "a = 1\n"
@@ -2629,7 +2632,7 @@ def test_array_multiline_property_setter() -> None:
 def test_array_set_multiline_then_append() -> None:
     doc = tomlrt.loads("a = [1]\n")
     arr = doc.array("a")
-    arr.set_multiline(multiline=True)
+    assert arr.set_multiline(multiline=True) is arr
     arr.append(2)
     assert tomlrt.dumps(doc) == td("""
         a = [
@@ -2637,12 +2640,6 @@ def test_array_set_multiline_then_append() -> None:
             2,
         ]
         """)
-
-
-def test_array_set_multiline_returns_self() -> None:
-    doc = tomlrt.loads("a = [1]\n")
-    arr = doc.array("a")
-    assert arr.set_multiline(multiline=True) is arr
 
 
 def test_array_set_multiline_survives_view_refetch() -> None:
@@ -6389,6 +6386,7 @@ def test_adopt_orphan_aot_then_the_orphan_itself() -> None:
     )
     orphan = doc.pop("root")
     doc["m0"] = orphan.pop("t")
+    assert orphan.to_dict() == {}
     doc["m1"] = orphan
     out = tomlrt.dumps(doc)
     assert out == td("""
@@ -7104,42 +7102,6 @@ def test_move_last_entry_from_explicitly_detached_aot() -> None:
 
         [[later]]
         y = 2
-
-        [back]
-        """)
-    assert _reparses(out) == doc.to_dict()
-
-
-def test_adopting_a_whole_orphan_aot_leaves_no_text_behind() -> None:
-    """A popped AoT moves without leaving text in its former parent."""
-    doc = tomlrt.loads(
-        td("""
-        [[root.t]]
-        x = 1
-
-        [[root.t]]
-        x = 2
-
-        [dest]
-        z = 0
-        """)
-    )
-    orphan = doc.pop("root")
-    doc["m"] = orphan.pop("t")
-
-    assert orphan.to_dict() == {}
-
-    doc["back"] = orphan
-    out = tomlrt.dumps(doc)
-    assert out == td("""
-        [dest]
-        z = 0
-
-        [[m]]
-        x = 1
-
-        [[m]]
-        x = 2
 
         [back]
         """)

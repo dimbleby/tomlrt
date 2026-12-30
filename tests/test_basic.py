@@ -439,15 +439,6 @@ def test_parse_error_position_counts_crlf_as_one_line() -> None:
     assert (err.line, err.col, err.offset) == (2, 5, 11)
 
 
-def test_invalid_escape_reports_following_char_by_repr() -> None:
-    # A raw carriage return in the message would mangle terminal output.
-    with pytest.raises(tomlrt.TOMLParseError) as exc_info:
-        tomlrt.loads('a = """foo\\\r\r\nbar"""\n')
-    assert str(exc_info.value) == (
-        r"invalid escape sequence: backslash followed by '\r' (line 1, column 11)"
-    )
-
-
 @pytest.mark.parametrize(
     ("src", "position"),
     [
@@ -490,13 +481,20 @@ def test_parse_error_is_value_error() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Validator rules — pin the user-facing error message text for each rule
+# Pin user-facing error messages
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
     ("src", "message"),
     [
+        (
+            'a = """foo\\\r\r\nbar"""\n',
+            (
+                r"\Ainvalid escape sequence: backslash followed by '\\r' "
+                r"\(line 1, column 11\)\Z"
+            ),
+        ),
         # Header redefinition rules.
         ("[a]\n[a]\n", r"redefinition of table 'a'"),
         ("[a]\n[[a]]\n", r"cannot redefine table 'a' as an array-of-tables"),

@@ -242,18 +242,6 @@ def test_pop_string_equivalent_non_str_key_is_treated_as_missing() -> None:
     assert tomlrt.dumps(doc) == "a = 1\n"
 
 
-def test_popitem_lifo() -> None:
-    doc = tomlrt.loads(
-        td("""
-        a = 1
-        b = 2
-        c = 3
-        """)
-    )
-    k, v = doc.popitem()
-    assert (k, v) == ("c", 3)
-
-
 def test_or_operator_in_place() -> None:
     doc = tomlrt.loads("a = 1\n")
     doc |= {"b": 2}
