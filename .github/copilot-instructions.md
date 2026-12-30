@@ -247,7 +247,10 @@ maintains rather than making construction go through live edits.
 - **`_layout_ops.py`** — section-side mutation primitives: insert
   / delete / sort on the doc-stream linked list; `_bindings` and
   `_body_tail` bookkeeping; KV / section / AoT-entry append; subtree
-  rehome.
+  rehome. `bind_new` installs prepared values for new keys, replacements,
+  section bodies and promotions without re-entering public assignment.
+  For a KV it prepares the scalar node or calls `build_live_value`, then
+  places the slot before publishing the value in dict storage.
   `install_layout` places sections and whole AoTs by shape, whether
   moved or copied. Header-bearing blocks splice once; implicit sections
   split their dotted body from descendant headers. Moves retain their
@@ -340,11 +343,9 @@ maintains rather than making construction go through live edits.
   `_header`, `_body_tail`) stay explicit at the call site so the
   table's kind is visible. `_doc_newline` is the canonical "newline of
   the owning document, or `\n` if detached" accessor — prefer it over
-  reaching into `_layout_root._newline`. For a new section-side KV,
-  `Container._insert_new` prepares the scalar node or synthesises the
-  inline value and its view. Both paths call `_layout_ops.append_direct_kv`
-  to place the slot before publishing the value in dict storage.
-  Structural children use the section or AoT installers instead.
+  reaching into `_layout_root._newline`. `Container` validates and isolates
+  edit inputs, handles in-place overwrites and delegates new section-side
+  bindings to `_layout_ops.bind_new`.
 - **`_array.py`** — `Array(list)` (inline arrays) and
   `AoT(list[Table])` (array-of-tables) views. Inline-array structural
   mutation is forwarded to `_comma_ops`. `AoT._wire(parent, name)`

@@ -25,8 +25,10 @@ from typing import TYPE_CHECKING
 
 from tomlrt import _array, _container, _layout
 from tomlrt._comment_text import _split_preamble
+from tomlrt._inline_synth import build_live_value
 from tomlrt._kind import _Kind
 from tomlrt._list_ops import replacement_indices
+from tomlrt._scalar import scalar_node
 from tomlrt._slots import (
     KVSlot,
     StructuralHeaderSlot,
@@ -80,7 +82,7 @@ if TYPE_CHECKING:
 
 
 # ---------------------------------------------------------------------------
-# Binding replacement
+# Binding insertion and replacement
 # ---------------------------------------------------------------------------
 
 
@@ -98,6 +100,25 @@ class Place:
         """Whether the old binding was spelled by a KV rather than a header."""
         self.takes_header = takes_header
         self.takes_kv = takes_kv
+
+
+def bind_new(
+    parent: Container, key: str, value: TomlInput, place: Place | None = None
+) -> None:
+    """Install a prepared value under a new key or in a vacated place."""
+    node: Value | None = scalar_node(value)
+    if node is None and is_structural(value):
+        if value._layout_root is None and isinstance(value, _container.Table):  # noqa: SLF001
+            attach_section_at(parent, (key,), value, place=place)
+        elif value._layout_root is None and isinstance(value, _array.AoT) and value:  # noqa: SLF001
+            attach_aot(parent, key, value, place)
+        else:
+            install_layout(parent, key, value, move=can_adopt(value), place=place)
+        return
+    if node is None:
+        node, value = build_live_value(value, parent._layout_root, parent, key)  # noqa: SLF001
+    append_direct_kv(parent, key, node)
+    dict.__setitem__(parent, key, value)
 
 
 @contextlib.contextmanager
@@ -1039,7 +1060,7 @@ def _fill(
 ) -> None:
     """Lay out ``items`` in a newly bound, empty table."""
     for key, value in items:
-        table._insert_new(key, value)  # noqa: SLF001
+        bind_new(table, key, value)
         if body_indent is not None:
             tail = _last_body_kv(table)
             if tail is not None and tail.key_path == (key,):
@@ -1373,9 +1394,8 @@ def promote_inline(parent: Container, key: str, cur: Container) -> Table:
     assert isinstance(value, InlineTableValue)
     entries = _prepare_promoted_inline_entries(value.items)
     saved_leading, saved_eol = _remove_promoted_kv(parent, key)
-    parent[key] = _container.Table.section()
-    result = dict.__getitem__(parent, key)
-    assert isinstance(result, _container.Table)
+    result = _container.Table.section()
+    bind_new(parent, key, result)
     _populate_promoted_inline_entries(result, entries)
     new_header = result._header  # noqa: SLF001
     assert new_header is not None
@@ -1396,9 +1416,8 @@ def promote_array(parent: Container, key: str, cur: Array) -> AoT:
         assert isinstance(item.value, InlineTableValue)
         entries.append(_prepare_promoted_inline_entries(item.value.items))
     saved_leading, saved_eol = _remove_promoted_kv(parent, key)
-    parent[key] = _array.AoT()
-    result = dict.__getitem__(parent, key)
-    assert isinstance(result, _array.AoT)
+    result = _array.AoT()
+    bind_new(parent, key, result)
     insert_aot_entries(result, [{}] * len(entries))
     for entry, body in zip(result, entries, strict=True):
         _populate_promoted_inline_entries(entry, body)
@@ -1727,6 +1746,7 @@ __all__ = [
     "assign_aot_entries",
     "attach_aot",
     "attach_section_at",
+    "bind_new",
     "delete_key",
     "install_layout",
     "promote_array",
