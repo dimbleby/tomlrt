@@ -32,7 +32,6 @@ from tomlrt._container import (
     Document,
     _has_extractable_layout,
     _is_inline_table,
-    _is_section,
     _reorder_dict_storage,
 )
 from tomlrt._inline_synth import build_value
@@ -60,6 +59,7 @@ from tomlrt._values import (
     EmptyAoTValue,
     make_keyparts,
 )
+from tomlrt._view import is_section
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -276,7 +276,7 @@ def _plan_compound(plan: _Plan, key: str, raw: object, nl: str) -> Value | None:
         entry_path = (*plan.path, key)
         entry_plans: list[_Plan | Container] = [
             entry
-            if _is_section(entry) and entry._layout_root is not None  # noqa: SLF001
+            if is_section(entry) and entry._layout_root is not None  # noqa: SLF001
             else _plan(entry, nl, entry_path)
             for entry in entries
         ]

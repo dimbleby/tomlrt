@@ -24,7 +24,7 @@ from tomlrt._values import (
     make_keyparts,
     retarget_value_newlines,
 )
-from tomlrt._view import is_inline_value, retarget_views
+from tomlrt._view import is_inline_value, is_section, retarget_views
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -41,7 +41,7 @@ def build_value(v: object, nl: str, key: str | None = None) -> Value:
     if isinstance(v, _array.AoT):
         msg = "cannot store an array-of-tables inside an inline table"
         raise TOMLError(msg)
-    if _container._is_section(v):  # noqa: SLF001
+    if is_section(v):
         msg = "cannot store a section-style table inside an inline-style table"
         raise TOMLError(msg)
     own = (

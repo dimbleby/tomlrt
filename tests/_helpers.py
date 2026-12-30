@@ -38,8 +38,9 @@ import tomli
 
 import tomlrt
 from tomlrt import AoT, Array, Table
-from tomlrt._container import Container, _is_section
+from tomlrt._container import Container
 from tomlrt._slots import KVSlot, StructuralHeaderSlot
+from tomlrt._view import is_section
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
@@ -201,7 +202,7 @@ def _containers(doc: Document) -> list[Container]:
     def visit(c: Container) -> None:
         out.append(c)
         for child in c.values():
-            if _is_section(child):
+            if is_section(child):
                 visit(child)
             elif isinstance(child, AoT):
                 for entry in child:
@@ -275,7 +276,7 @@ def check_view_caches(doc: Document, ctx: str) -> None:
         expected_leaf_keys = {
             k
             for k, v in dict.items(c)
-            if not _is_section(v) and not (isinstance(v, AoT) and v)
+            if not is_section(v) and not (isinstance(v, AoT) and v)
         }
         assert set(c._bindings) == expected_leaf_keys, (  # noqa: SLF001
             f"{where}: _bindings keys disagree with dict storage"

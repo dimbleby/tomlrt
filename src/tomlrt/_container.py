@@ -83,6 +83,7 @@ from tomlrt._view import (
     View,
     _ViewBase,
     can_adopt,
+    is_section,
     is_structural,
     reset_displaced_views,
 )
@@ -484,7 +485,7 @@ class Container(_ViewBase, dict[str, Any]):
         if not self._needs_layout:
             return True
         value = dict.__getitem__(self, key)
-        if _is_section(value) or (isinstance(value, AoT) and value):
+        if is_section(value) or (isinstance(value, AoT) and value):
             raise KeyError(key)
         if not materialize:
             return False
@@ -1236,11 +1237,6 @@ def _check_inline_promotable(v: Container, key: str) -> None:
             f"comments that would be lost"
         )
         raise TOMLError(msg)
-
-
-def _is_section(v: object) -> TypeGuard[Container]:
-    """True iff ``v`` is a non-inline (section-style) Container."""
-    return isinstance(v, Container) and not v._inline  # noqa: SLF001
 
 
 def _is_inline_table(v: object) -> TypeGuard[Container]:
