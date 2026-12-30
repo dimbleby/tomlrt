@@ -125,6 +125,11 @@ def is_structural(v: object) -> TypeGuard[Container | AoT]:
     return isinstance(v, View) and not v._inline  # noqa: SLF001
 
 
+def is_container(v: object) -> TypeGuard[Container]:
+    """A mapping view, not a plain input mapping."""
+    return isinstance(v, dict) and isinstance(v, View)
+
+
 # Keep the shape checks flat: layout walks apply them to every child.
 def is_section(v: object) -> TypeGuard[Container]:
     """A structural mapping view, including the document itself."""

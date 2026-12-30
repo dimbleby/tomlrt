@@ -33,6 +33,7 @@ from tomlrt._values import (
 )
 
 if TYPE_CHECKING:
+    from tomlrt._array import Array
     from tomlrt._container import Container
     from tomlrt._values import Value
 
@@ -75,7 +76,23 @@ def _subtree_entry_indices(
 # ---------------------------------------------------------------------------
 
 
-def copy_dotted_table(table: Container) -> InlineTableValue:
+def detached_inline_value(v: Container | Array) -> Value | None:
+    """An independent copy of ``v``'s backing inline value, if it has one.
+
+    An inline root or an `Array` owns its value outright. A dotted
+    navigator — the ``a`` in ``{a.b = 1}`` — owns a slice of its
+    outermost table's value, and that slice is extracted here. A factory
+    has no value yet, so callers build one from its items instead.
+    """
+    if v._value is not None:  # noqa: SLF001
+        return v._value.clone()  # noqa: SLF001
+    # Arrays always own a value, so only a Table reaches here.
+    if v._kind is _Kind.INLINE_DOTTED_INNER:  # noqa: SLF001
+        return _copy_dotted_table(v)
+    return None
+
+
+def _copy_dotted_table(table: Container) -> InlineTableValue:
     """Clone a navigator's layout without copying unrelated value subtrees."""
     _, source, prefix = _inline_location(table)
     depth = len(prefix)
