@@ -30,14 +30,12 @@ from tomlrt._container import (
     DEFAULT_NEWLINE,
     Container,
     Document,
-    Table,
     _has_extractable_layout,
     _is_inline_table,
     _is_section,
     _reorder_dict_storage,
 )
-from tomlrt._errors import TOMLError
-from tomlrt._input import detached_inline_value, unrepresentable_message
+from tomlrt._inline_synth import build_value
 from tomlrt._kind import _Kind
 from tomlrt._layout_ops import (
     _retarget_separator,
@@ -57,13 +55,8 @@ from tomlrt._slots import (
 )
 from tomlrt._typecheck import _mapping_items, _require_mapping, _validate_key
 from tomlrt._values import (
-    ArrayItem,
-    ArrayValue,
     EmptyAoTValue,
-    InlineTableEntry,
-    InlineTableValue,
     make_keyparts,
-    retarget_value_newlines,
 )
 
 if TYPE_CHECKING:
@@ -81,7 +74,7 @@ def _graft_regions(v: object) -> tuple[bool, bool] | None:
     A value has a block when it is still in a document, or popped out
     of one: its comments and spacing live in slots there, so only a
     clone can carry them. An inline value keeps all of that in the one
-    `Value` it owns, which `_inline_value` copies.
+    `Value` it owns, which `build_value` copies.
 
     A header-less section is spelled by its descendants -- its own keys
     in the body above, each sub-section as a block -- so it can occupy
@@ -271,7 +264,7 @@ def _plan_compound(plan: _Plan, key: str, raw: object, nl: str) -> Value | None:
     if isinstance(raw, list):
         entries = _aot_entries(raw)
         if entries is None:
-            return _inline_value(raw, nl, key)
+            return build_value(raw, nl, key)
         if not entries:
             return EmptyAoTValue()
         if (regions := _graft_regions(raw)) is not None:
@@ -291,7 +284,7 @@ def _plan_compound(plan: _Plan, key: str, raw: object, nl: str) -> Value | None:
         plan.structural.append(_AoTPlan(entry_path, entry_plans))
         return None
     if not _wants_section(raw):
-        return _inline_value(raw, nl, key)
+        return build_value(raw, nl, key)
     if (regions := _graft_regions(raw)) is not None:
         assert isinstance(raw, Container)
         plan.add_graft(key, raw, regions)
@@ -301,55 +294,6 @@ def _plan_compound(plan: _Plan, key: str, raw: object, nl: str) -> Value | None:
         plan.any_grafts |= child.any_grafts
         plan.structural.append(child)
     return None
-
-
-def _inline_value(v: object, nl: str, key: str | None = None) -> Value:
-    """Validate and build the TOML value for ``v``, laid out on one line.
-
-    Laid out as `_fill_inline_array` and `_populate_inline_table` lay
-    out a synthesised value.
-    """
-    node = scalar_node(v)
-    if node is not None:
-        return node
-    if isinstance(v, AoT):
-        msg = "cannot store an array-of-tables inside an inline table"
-        raise TOMLError(msg)
-    if _is_section(v):
-        msg = "cannot store a section-style table inside an inline-style table"
-        raise TOMLError(msg)
-    own = detached_inline_value(v) if isinstance(v, (Array, Table)) else None
-    if own is not None:
-        # An `Array` or inline `Table` already holds the value it wants
-        # written, including any shape it was given or parsed with; copy
-        # that rather than rebuild it from the items alone.
-        retarget_value_newlines(own, nl)
-        return own
-    if isinstance(v, list):
-        value: ArrayValue | InlineTableValue = ArrayValue(
-            [ArrayItem(_inline_value(sub, nl), ", ") for sub in v]
-        )
-    elif isinstance(v, Mapping):
-        items = [(_validate_key(raw_key), sub) for raw_key, sub in _mapping_items(v)]
-        entries: list[InlineTableEntry] = []
-        for child_key, sub in items:
-            key_path = (child_key,)
-            entries.append(
-                InlineTableEntry(
-                    _inline_value(sub, nl, child_key),
-                    make_keyparts(key_path),
-                    (),
-                    key_path,
-                    " ",
-                    " ",
-                    ", ",
-                )
-            )
-        value = InlineTableValue(entries)
-    else:
-        raise TypeError(unrepresentable_message(v, key))
-    value.end_single_line()
-    return value
 
 
 # ---------------------------------------------------------------------------

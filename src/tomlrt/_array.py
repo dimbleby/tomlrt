@@ -32,6 +32,7 @@ from tomlrt._format import (
     format_inline_root,
     set_comma_value_multiline,
 )
+from tomlrt._inline_synth import build_live_value, fill_inline_array
 from tomlrt._input import (
     clone_private_layout,
     copy_input,
@@ -133,7 +134,7 @@ class Array(_ViewBase, list[Any]):
             self._validate_item(item)
         indent_text = _prepare_indent(indent) if multiline else ""
         if items_list:
-            _container._fill_inline_array(self, items_list, None)  # noqa: SLF001
+            fill_inline_array(self, items_list, None)
         if not multiline:
             return
         set_comma_value_multiline(
@@ -291,7 +292,7 @@ class Array(_ViewBase, list[Any]):
     def _synth_item(self, value: TomlInput) -> tuple[Value, DecodedValue]:
         """Synthesise one validated value for this inline array."""
         value = independent_of(value, self)
-        return _container._synth_value(value, self._layout_root, self)  # noqa: SLF001
+        return build_live_value(value, self._layout_root, self)
 
     def _prepare_item(self, value: TomlInput) -> tuple[Value, DecodedValue]:
         """Validate and synthesise one value."""
