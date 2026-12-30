@@ -370,7 +370,7 @@ class _Scanner:
             return self._scan_unicode_escape(4)
         if ch == "U":
             return self._scan_unicode_escape(8)
-        msg = f"invalid escape sequence: \\{ch}"
+        msg = f"invalid escape sequence: backslash followed by {ch!r}"
         raise self.error(msg, at=self.pos - 2)
 
     def _scan_unicode_escape(self, n: int) -> str:

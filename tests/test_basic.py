@@ -439,6 +439,15 @@ def test_parse_error_position_counts_crlf_as_one_line() -> None:
     assert (err.line, err.col, err.offset) == (2, 5, 11)
 
 
+def test_invalid_escape_reports_following_char_by_repr() -> None:
+    # A raw carriage return in the message would mangle terminal output.
+    with pytest.raises(tomlrt.TOMLParseError) as exc_info:
+        tomlrt.loads('a = """foo\\\r\r\nbar"""\n')
+    assert str(exc_info.value) == (
+        r"invalid escape sequence: backslash followed by '\r' (line 1, column 11)"
+    )
+
+
 @pytest.mark.parametrize(
     ("src", "position"),
     [
