@@ -1,10 +1,6 @@
-"""The base shared by the three live views over a document.
+"""Logical ownership and copying shared by `Container`, `AoT` and `Array`.
 
-`Container`, `AoT` and `Array` all present a Python view onto part of a
-parsed document. Traversals in :mod:`tomlrt._layout_ops` need to
-recognise one and descend it; depending on this module rather than on
-those three classes keeps such a walk free of deferred imports, because
-this module imports nothing.
+Ownership walks follow hosts and children, independent of physical layout.
 """
 
 from __future__ import annotations
@@ -127,3 +123,62 @@ def is_inline_value(v: object) -> TypeGuard[Container | Array]:
 def is_structural(v: object) -> TypeGuard[Container | AoT]:
     """True iff ``v`` is a section-style view — a section `Table` or an `AoT`."""
     return isinstance(v, View) and not v._inline  # noqa: SLF001
+
+
+def contains(view: View, other: View) -> bool:
+    """Whether ``other`` is ``view`` or lies within it.
+
+    Paths cannot tell: every entry of an array of tables shares one.
+    """
+    cur: View | None = other
+    while cur is not None:
+        if cur is view:
+            return True
+        cur = cur._host  # noqa: SLF001
+    return False
+
+
+def retarget_views(root: View, doc: Document | None) -> None:
+    """Change a subtree's document without disturbing internal bindings.
+
+    Resume each parent's child iterator after its child's whole subtree.
+    Scalars are skipped, and the pending stack grows only with depth.
+    """
+    root._layout_root = doc  # noqa: SLF001
+    pending = [root._view_children()]  # noqa: SLF001
+    while pending:
+        for node in pending[-1]:
+            if isinstance(node, View):
+                node._layout_root = doc  # noqa: SLF001
+                pending.append(node._view_children())  # noqa: SLF001
+                break
+        else:
+            pending.pop()
+
+
+def reset_displaced_views(root: object) -> None:
+    """Detach an inline root removed from its current materialised owner.
+
+    A CST-owning root becomes adoptable while keeping its descendants
+    bound to their existing occurrences. A CST-less dotted navigator
+    becomes a factory and frees each child CST component independently.
+    """
+    if not isinstance(root, View):
+        return
+    assert is_inline_value(root), "structural views are orphaned with their slots"
+    pending: list[Container | Array] = [root]
+    while pending:
+        current = pending.pop()
+        current._host = None  # noqa: SLF001
+        if current._value is not None:  # noqa: SLF001
+            retarget_views(current, None)
+        else:
+            current._layout_root = None  # noqa: SLF001
+            children = current._view_children()  # noqa: SLF001
+            pending.extend(child for child in children if is_inline_value(child))
+
+
+def can_adopt(value: Container | AoT) -> bool:
+    """Whether a structural ``value`` is free to move rather than be copied."""
+    root = value._layout_root  # noqa: SLF001
+    return value._host is None if root is None else root._detached_root is value  # noqa: SLF001

@@ -39,7 +39,7 @@ from tomlrt._values import (
     ArrayItem,
     ArrayValue,
 )
-from tomlrt._view import View, _ViewBase
+from tomlrt._view import View, _ViewBase, can_adopt, reset_displaced_views
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -360,7 +360,7 @@ class Array(_ViewBase, list[Any]):
         """Replace an item with an already-synthesised value."""
         old = self[index]
         # Exact same-position assignments returned before synthesis.
-        _layout_ops.reset_displaced_views(old)
+        reset_displaced_views(old)
         self._value.items[index].value = cst
         list.__setitem__(self, index, decoded)
 
@@ -439,7 +439,7 @@ class Array(_ViewBase, list[Any]):
         selection = _deletion_slice(self._value.items, index)
         if selection is not None:
             for item in list.__getitem__(self, selection):
-                _layout_ops.reset_displaced_views(item)
+                reset_displaced_views(item)
             list.__delitem__(self, selection)
             splice_out(self._value, selection, self._doc_newline)
 
@@ -787,7 +787,7 @@ def _make_unattached_entry(body: Mapping[str, TomlInput]) -> Table:
     """Keep a section factory or build an independent AoT-entry placeholder."""
     # Keep ordinary mappings free of cold-path helper calls.
     if isinstance(body, _container.Table) and not body._inline:  # noqa: SLF001
-        if _container._can_adopt(body):  # noqa: SLF001
+        if can_adopt(body):
             return body
         entry = _container._clone_private_layout(body)  # noqa: SLF001
         assert isinstance(entry, _container.Table)
