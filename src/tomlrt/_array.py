@@ -32,6 +32,16 @@ from tomlrt._format import (
     format_inline_root,
     set_comma_value_multiline,
 )
+from tomlrt._input import (
+    clone_private_layout,
+    copy_input,
+    independent_of,
+    replace_payload,
+    snapshot,
+    to_python,
+    validate_input,
+    validate_mapping_items,
+)
 from tomlrt._list_ops import replace_range, replacement_indices
 from tomlrt._scalar import ATOMIC_TYPES, deepcopy_payload
 from tomlrt._typecheck import _require_mapping, _validate_mapping
@@ -136,13 +146,13 @@ class Array(_ViewBase, list[Any]):
 
     def to_list(self) -> list[Any]:
         """Return a deep copy as a plain Python list."""
-        out = _container._to_python(self, {})  # noqa: SLF001
+        out = to_python(self, {})
         assert isinstance(out, list)
         return out
 
     @override
     def __copy__(self) -> Array:
-        cloned = _container._copy_input(self)  # noqa: SLF001
+        cloned = copy_input(self)
         assert isinstance(cloned, Array)
         return cloned
 
@@ -156,7 +166,7 @@ class Array(_ViewBase, list[Any]):
                 continue
             new = deepcopy_payload(child, memo)
             list.__setitem__(self, i, new)
-            _container._replace_payload(self._value.items[i], new)  # noqa: SLF001
+            replace_payload(self._value.items[i], new)
 
     def array(self, index: SupportsIndex) -> Array:
         """Return ``self[index]`` typed as a nested `Array`."""
@@ -276,11 +286,11 @@ class Array(_ViewBase, list[Any]):
     @staticmethod
     def _validate_item(value: object) -> None:
         """Validate one value before synthesis can attach nested views."""
-        _container._validate_input(value, inline_only=True, inline_kind="array")  # noqa: SLF001
+        validate_input(value, inline_only=True, inline_kind="array")
 
     def _synth_item(self, value: TomlInput) -> tuple[Value, DecodedValue]:
         """Synthesise one validated value for this inline array."""
-        value = _container._independent_of(value, self)  # noqa: SLF001
+        value = independent_of(value, self)
         return _container._synth_value(value, self._layout_root, self)  # noqa: SLF001
 
     def _prepare_item(self, value: TomlInput) -> tuple[Value, DecodedValue]:
@@ -582,14 +592,14 @@ class AoT(_ViewBase, list["Table"]):
 
     def to_list(self) -> list[dict[str, Any]]:
         """Return a deep copy as a list of plain Python dictionaries."""
-        out = _container._to_python(self, {})  # noqa: SLF001
+        out = to_python(self, {})
         assert isinstance(out, list)
         return out
 
     @override
     def __copy__(self) -> AoT:
-        _container._validate_input(self, inline_only=False)  # noqa: SLF001
-        cloned = _container._copy_input(self)  # noqa: SLF001
+        validate_input(self, inline_only=False)
+        cloned = copy_input(self)
         assert isinstance(cloned, AoT)
         return cloned
 
@@ -683,13 +693,13 @@ class AoT(_ViewBase, list["Table"]):
             _require_mapping(entry, label="AoT entry")
         seen: set[int] = set()
         for i, entry in enumerate(entries):
-            _container._validate_mapping_items(entry, inline_only=False)  # noqa: SLF001
-            body = _container._independent_of(entry, self)  # noqa: SLF001
+            validate_mapping_items(entry, inline_only=False)
+            body = independent_of(entry, self)
             if self._layout_root is not None:
-                body = _container._snapshot(body, self)  # noqa: SLF001
+                body = snapshot(body, self)
                 if id(body) in seen:
                     # The first occurrence may become an entry, and be changed.
-                    body = _container._copy_input(body)  # noqa: SLF001
+                    body = copy_input(body)
                 seen.add(id(body))
             assert isinstance(body, Mapping)
             entries[i] = body
@@ -771,7 +781,7 @@ class AoT(_ViewBase, list["Table"]):
             copies: list[Table] = []
             for _ in range(n - 1):
                 for body in bodies:
-                    entry = _container._copy_input(body)
+                    entry = copy_input(body)
                     assert isinstance(entry, _container.Table)
                     copies.append(entry)
             list.extend(self, copies)
@@ -789,7 +799,7 @@ def _make_unattached_entry(body: Mapping[str, TomlInput]) -> Table:
     if isinstance(body, _container.Table) and not body._inline:  # noqa: SLF001
         if can_adopt(body):
             return body
-        entry = _container._clone_private_layout(body)  # noqa: SLF001
+        entry = clone_private_layout(body)
         assert isinstance(entry, _container.Table)
         return entry
     t = _container.Table()

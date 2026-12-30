@@ -31,14 +31,13 @@ from tomlrt._container import (
     Container,
     Document,
     Table,
-    _detached_inline_value,
     _has_extractable_layout,
     _is_inline_table,
     _is_section,
     _reorder_dict_storage,
-    _unrepresentable_message,
 )
 from tomlrt._errors import TOMLError
+from tomlrt._input import detached_inline_value, unrepresentable_message
 from tomlrt._kind import _Kind
 from tomlrt._layout_ops import (
     _retarget_separator,
@@ -319,7 +318,7 @@ def _inline_value(v: object, nl: str, key: str | None = None) -> Value:
     if _is_section(v):
         msg = "cannot store a section-style table inside an inline-style table"
         raise TOMLError(msg)
-    own = _detached_inline_value(v) if isinstance(v, (Array, Table)) else None
+    own = detached_inline_value(v) if isinstance(v, (Array, Table)) else None
     if own is not None:
         # An `Array` or inline `Table` already holds the value it wants
         # written, including any shape it was given or parsed with; copy
@@ -348,7 +347,7 @@ def _inline_value(v: object, nl: str, key: str | None = None) -> Value:
             )
         value = InlineTableValue(entries)
     else:
-        raise TypeError(_unrepresentable_message(v, key))
+        raise TypeError(unrepresentable_message(v, key))
     value.end_single_line()
     return value
 

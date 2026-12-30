@@ -220,6 +220,9 @@ them. Read roughly in this order:
   waits for emission, after input validation.
   Serialization consumes synthesized or extracted slot runs directly;
   only document construction builds logical views over them.
+- **`_input.py`** — recursive validation, snapshotting and copying shared
+  by mapping and sequence views. Distinguish raw inputs, which may share
+  children, from materialized views, which own their descendants.
 - **`_layout_ops.py`** — section-side mutation primitives: insert
   / delete / sort on the doc-stream linked list; `_bindings` and
   `_body_tail` bookkeeping; KV / section / AoT-entry append; subtree
@@ -389,7 +392,7 @@ wrong.
   the nearest header's key path and derives any suffix from local names.
   Inline tables inside arrays start relative paths, not document-rooted ones.
   A value that already contains the detached view being written to is copied
-  first (`_independent_of`), so that view is never taken out of the value.
+  first (`independent_of`), so that view is never taken out of the value.
   Factory materialization keeps pending inputs outside the rooted
   view's storage.
   Detached whole AoTs move through the same header-bearing block installer
@@ -398,7 +401,7 @@ wrong.
   only its own `[[header]]` changes to `[header]`.
 - **An edit reads its inputs as it goes.** That is safe because it disturbs
   only the tables that contain the edit site: others may be detached, but
-  whole. `_snapshot` copies the former before a structural edit begins.
+  whole. `snapshot` copies the former before a structural edit begins.
   A detached root is free to move (`can_adopt`) until it is first stored;
   after that it has an owner, so a second occurrence is copied.
 - **A comma-value gap has one owner**: the item before it, or `opening` at
