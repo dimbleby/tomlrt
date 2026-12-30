@@ -56,9 +56,9 @@ from tomlrt._format import (
     format_slots,
 )
 from tomlrt._inline_comments import _InlineAdapter
+from tomlrt._inline_synth import build_live_value
 from tomlrt._input import (
     copy_input,
-    detached_inline_value,
     independent_of,
     replace_payload,
     snapshot,
@@ -80,12 +80,8 @@ from tomlrt._typecheck import (
     _validate_mapping,
 )
 from tomlrt._values import (
-    ArrayItem,
     ArrayValue,
-    InlineTableEntry,
     InlineTableValue,
-    make_keyparts,
-    retarget_value_newlines,
 )
 from tomlrt._view import (
     View,
@@ -94,7 +90,6 @@ from tomlrt._view import (
     is_inline_value,
     is_structural,
     reset_displaced_views,
-    retarget_views,
 )
 
 if TYPE_CHECKING:
@@ -111,7 +106,11 @@ if TYPE_CHECKING:
 
     from tomlrt._format import FormatOptions
     from tomlrt._slots import KVSlot, Slot, StructuralHeaderSlot
-    from tomlrt._values import Scalar, Value
+    from tomlrt._values import (
+        InlineTableEntry,
+        Scalar,
+        Value,
+    )
 
 
 _T = TypeVar("_T")
@@ -492,14 +491,14 @@ class Container(_ViewBase, dict[str, Any]):
         self, key: str, value: TomlInput
     ) -> tuple[Value, DecodedValue]:
         """Synthesise ``value`` for direct storage under ``key`` on ``self``."""
-        return _synth_value(value, self._layout_root, self, key)
+        return build_live_value(value, self._layout_root, self, key)
 
     def _materialise_layout(self, *, keep_header: bool = False) -> None:
         """Give a factory backing layout without changing its public identity."""
         assert self._needs_layout
         validate_input(self, inline_only=self._inline)
         if self._inline:
-            _synth_value(self, None, None)
+            build_live_value(self, None, None)
         else:
             assert isinstance(self, Table)
             _layout_ops.materialise_section(self, keep_header=keep_header)
@@ -1407,128 +1406,6 @@ def _host_kv_slot(view: Array | Container) -> KVSlot | None:
         up = cur._host  # noqa: SLF001
     assert isinstance(up, Container), "internal: attached value has no host container"
     return up._bindings[cur._name]  # noqa: SLF001
-
-
-def _synth_value(
-    v: TomlInput,
-    layout_root: Document | None,
-    host: Container | Array | None,
-    name: str | None = None,
-) -> tuple[Value, DecodedValue]:
-    """Synthesise validated input at a binding in the captured destination document.
-
-    Retain ``layout_root`` across child conversions: user mapping and time
-    zone hooks can reattach the host while an unpublished subtree is being built.
-    """
-    node = scalar_node(v)
-    if node is not None:
-        return node, node.value
-    parent = host if isinstance(host, Container) else None
-    cst: Value
-    view: Array | Container
-    if is_inline_value(v) and not (
-        isinstance(v, Container) and v._kind is _Kind.INLINE_FACTORY  # noqa: SLF001
-    ):
-        adoptable = v._layout_root is None and v._host is None  # noqa: SLF001
-        value = v._value if adoptable else detached_inline_value(v)  # noqa: SLF001
-        assert value is not None
-        _retarget_to_doc(value, layout_root)
-        if not adoptable:
-            from tomlrt._build import _decode_value  # noqa: PLC0415
-
-            return value, _decode_value(value, layout_root, host, name)
-        v._name = name or ""  # noqa: SLF001
-        retarget_views(v, layout_root)
-        cst, view = value, v
-    elif isinstance(v, (dict, Mapping)):
-        cst, view = _populate_inline_table(
-            v if isinstance(v, Container) else Table(),
-            list(_mapping_items(v)),
-            layout_root=layout_root,
-            parent=parent,
-            name=name,
-        )
-    else:
-        assert isinstance(v, list), "validated inline value expected"
-        val = ArrayValue()
-        arr = Array._view(val, layout_root, name)  # noqa: SLF001
-        _fill_inline_array(arr, v, layout_root)
-        cst, view = val, arr
-    # An array occurrence is claimed only once its contents have been built.
-    view._host = host  # noqa: SLF001
-    return cst, view
-
-
-def _retarget_to_doc(val: Value, layout_root: Document | None) -> None:
-    r"""Retarget ``val``'s baked-in newlines to ``layout_root``'s line ending.
-
-    Called whenever pre-existing inline CST is dragged into a
-    destination doc. Without this, cross-document grafts and unattached
-    ``Array(multiline=True)`` factories can dump mixed ``\n`` /
-    ``\r\n`` newlines.
-    """
-    if layout_root is not None:
-        retarget_value_newlines(val, layout_root._newline)  # noqa: SLF001
-
-
-def _populate_inline_table(
-    table: Container,
-    items: Sequence[tuple[str, TomlInput]],
-    *,
-    layout_root: Document | None,
-    parent: Container | None,
-    name: str | None,
-) -> tuple[InlineTableValue, Container]:
-    """Wire ``table`` as an inline view and populate its entries.
-
-    The live-attach path passes a user-supplied ``Table.inline()`` so
-    identity is preserved; the plain-Mapping synth path passes a fresh
-    ``Table()``. Entries use canonical single-line spacing.
-    """
-    val = InlineTableValue()
-    # Pending inputs are held by ``items``; publish only synthesized children.
-    dict.clear(table)
-    table._wire(  # noqa: SLF001
-        layout_root=layout_root, parent=parent, name=name
-    )
-    table._inline = True  # noqa: SLF001
-    table._value = val  # noqa: SLF001
-
-    for k, sub in items:
-        sub_cst, sub_dec = _synth_value(sub, layout_root, table, k)
-        key_path = (k,)
-        entry = InlineTableEntry(
-            sub_cst,
-            make_keyparts(key_path),
-            (),
-            key_path,
-            " ",
-            " ",
-            ", ",
-        )
-        val.items.append(entry)
-        val.record_entry(entry)
-        dict.__setitem__(table, k, sub_dec)
-    val.end_single_line()
-    return val, table
-
-
-def _fill_inline_array(
-    arr: Array,
-    items: Sequence[TomlInput],
-    layout_root: Document | None,
-) -> None:
-    """Append ``items`` to ``arr`` and to the `ArrayValue` behind it.
-
-    ``arr`` is already a view over the value to fill; the items are laid
-    out with canonical single-line spacing.
-    """
-    val = arr._value  # noqa: SLF001
-    for sub in items:
-        sub_cst, sub_dec = _synth_value(sub, layout_root, arr)
-        val.items.append(ArrayItem(sub_cst, ", "))
-        list.append(arr, sub_dec)
-    val.end_single_line()
 
 
 __all__ = ["AoT", "Array", "Container", "Document", "Table", "TomlInput"]

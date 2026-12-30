@@ -220,6 +220,9 @@ them. Read roughly in this order:
   waits for emission, after input validation.
   Serialization consumes synthesized or extracted slot runs directly;
   only document construction builds logical views over them.
+- **`_inline_synth.py`** — `build_value` validates and builds syntax alone
+  for document planning. `build_live_value` takes validated edit inputs
+  and builds both syntax and live views, preserving adoptable identities.
 - **`_input.py`** — recursive validation, snapshotting and copying shared
   by mapping and sequence views. Distinguish raw inputs, which may share
   children, from materialized views, which own their descendants.
@@ -382,7 +385,7 @@ wrong.
   Inline elements name their containing `Array`; keyed values name their
   `Container`; AoT entries name their `AoT`. An AoT itself is held by a
   `Container`. Factory storage can merely reference independently owned
-  views, so it does not establish ownership. `_decode_value` and `_synth_value`
+  views, so it does not establish ownership. `_decode_value` and `build_live_value`
   receive one immediate host, not separate array and table parents. Decoding
   binds fresh views directly; synthesis claims array elements after conversion.
   Pass the destination document through nested conversions: a user hook may
