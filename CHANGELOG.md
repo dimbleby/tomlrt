@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Errors for a section or array of tables inside an inline array now
+  identify the array rather than calling it an inline table.
+
 ## [2.4.1] - 2026-12-28
 
 ### Fixed

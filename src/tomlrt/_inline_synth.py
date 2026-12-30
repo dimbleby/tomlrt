@@ -11,9 +11,8 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from tomlrt import _array, _container
-from tomlrt._errors import TOMLError
 from tomlrt._inline_ops import detached_inline_value
-from tomlrt._input import unrepresentable_message
+from tomlrt._input import inline_error, unrepresentable_message
 from tomlrt._kind import _Kind
 from tomlrt._scalar import scalar_node
 from tomlrt._typecheck import _mapping_items, _validate_key
@@ -25,7 +24,7 @@ from tomlrt._values import (
     make_keyparts,
     retarget_value_newlines,
 )
-from tomlrt._view import is_inline_value, is_section, retarget_views
+from tomlrt._view import is_inline_value, is_structural, retarget_views
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -40,17 +39,13 @@ def _default_entry(key: str, value: Value) -> InlineTableEntry:
     return InlineTableEntry(value, make_keyparts(path), (), path, " ", " ", ", ")
 
 
-def build_value(v: object, nl: str, key: str | None = None) -> Value:
+def build_value(v: object, nl: str, key: str | None) -> Value:
     """Validate and build syntax alone, preserving any existing inline layout."""
     node = scalar_node(v)
     if node is not None:
         return node
-    if isinstance(v, _array.AoT):
-        msg = "cannot store an array-of-tables inside an inline table"
-        raise TOMLError(msg)
-    if is_section(v):
-        msg = "cannot store a section-style table inside an inline-style table"
-        raise TOMLError(msg)
+    if is_structural(v):
+        raise inline_error(v, key)
     own = (
         detached_inline_value(v)
         if isinstance(v, (_array.Array, _container.Table))
@@ -61,7 +56,7 @@ def build_value(v: object, nl: str, key: str | None = None) -> Value:
         return own
     if isinstance(v, list):
         value: ArrayValue | InlineTableValue = ArrayValue(
-            [ArrayItem(build_value(sub, nl), ", ") for sub in v]
+            [ArrayItem(build_value(sub, nl, None), ", ") for sub in v]
         )
     elif isinstance(v, Mapping):
         items = [(_validate_key(raw_key), sub) for raw_key, sub in _mapping_items(v)]

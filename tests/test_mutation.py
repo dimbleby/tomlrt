@@ -1628,7 +1628,7 @@ def test_array_extend_invalid_value_is_atomic() -> None:
         pytest.param(
             Table.section({"a": 1}),
             tomlrt.TOMLError,
-            "cannot store a section-style table inside an inline-style table",
+            "cannot store a section-style table inside an inline array",
             id="section",
         ),
         pytest.param(
