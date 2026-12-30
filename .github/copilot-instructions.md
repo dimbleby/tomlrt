@@ -165,8 +165,9 @@ them. Read roughly in this order:
   once their result is otherwise complete.
   `InlineTableValue` indexes keys directly to entries. Entry order labels
   locate their positions without renumbering on deletion. File appended
-  entries through `record_entry`; copying, reordering and key rebasing
-  call `reindex`. Batch entry location uses ordered exponential search,
+  entries through `record_entry`; `forget_entries`, `shorten_key` and
+  `transfer_order` maintain the index during edits without rebuilding it.
+  Batch entry location uses ordered exponential search,
   linear for adjacent entries while skipping unrelated gaps.
   Arrays carry no key index or entry order labels.
 - **`_scalar.py`** — Python-to-TOML scalar predicates / coercion

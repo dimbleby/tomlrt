@@ -183,15 +183,10 @@ def delete_entry(t: Container, key: str) -> None:
         entry = iv.items[indices[-1]]
         if len(indices) > 1:
             _remove_entries(iv, indices[:-1], root._doc_newline)  # noqa: SLF001
-        depth = len(full_path) - 1
-        del iv._key_index[entry.key_path]  # noqa: SLF001
-        entry.key_parts = entry.key_parts[:depth]
-        entry.key_seps = entry.key_seps[: depth - 1]
-        entry.key_path = entry.key_path[:depth]
+        iv.shorten_key(entry, len(full_path) - 1)
         value = InlineTableValue()
         entry.value = value
         t._value = value  # noqa: SLF001
-        iv._key_index[entry.key_path] = entry  # noqa: SLF001
         return
     _remove_entries(iv, indices, root._doc_newline)  # noqa: SLF001
 
@@ -199,10 +194,7 @@ def delete_entry(t: Container, key: str) -> None:
 def _remove_entries(iv: InlineTableValue, indices: list[int], nl: str) -> None:
     """Remove resolved entries while preserving comma-value boundaries."""
     assert indices, "inline view key must have backing entries"
-    for index in indices:
-        del iv._key_index[iv.items[index].key_path]  # noqa: SLF001
-    if not iv._key_index:  # noqa: SLF001
-        iv._key_index.clear()  # noqa: SLF001
+    iv.forget_entries(indices)
     splice_out_entries(iv, indices, nl)
 
 
@@ -227,10 +219,8 @@ def reorder_inline(c: Container, new_key_order: list[str]) -> None:
             owned_positions.append(i)
 
     new_owned = [e for k in new_key_order for e in blocks[k]]
-    order_labels = [iv.items[pos]._order for pos in owned_positions]  # noqa: SLF001
+    iv.transfer_order(owned_positions, new_owned)
     reorder_owned(iv, owned_positions, new_owned, root._doc_newline)  # noqa: SLF001
-    for entry, order in zip(new_owned, order_labels, strict=True):
-        entry._order = order  # noqa: SLF001
 
 
 def set_inline_multiline(root: Container, *, multiline: bool, indent: str) -> None:
