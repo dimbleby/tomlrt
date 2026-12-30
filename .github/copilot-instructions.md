@@ -226,6 +226,9 @@ them. Read roughly in this order:
 - **`_input.py`** — recursive validation, snapshotting and copying shared
   by mapping and sequence views. Distinguish raw inputs, which may share
   children, from materialized views, which own their descendants.
+- **`_layout.py`** — discover hosts, headers, dotted keys, owned slots
+  and formatting scopes. Clone, split and rebase subtree runs without
+  placing them in a live document.
 - **`_layout_ops.py`** — section-side mutation primitives: insert
   / delete / sort on the doc-stream linked list; `_bindings` and
   `_body_tail` bookkeeping; KV / section / AoT-entry append; subtree
@@ -430,7 +433,7 @@ wrong.
   tuple, but no behavior depends on that identity.
 - **`Container._bindings[k]`** names only the exact leaf KV for `k`,
   including inline values and empty-AoT placeholders. Structural headers
-  are discovered from the logical tree via `_iter_subtree_headers` and
+  are discovered from the logical tree via `iter_subtree_headers` and
   `owned_slots`.
 - **`Container._body_tail`** on a headed container is the last KV in
   its contiguous direct body, or `_header` when empty (`None` on an
@@ -625,7 +628,7 @@ of any public API.
   storing a slot's local key — the slot and its container already
   determine that key.
 - Scanning the slot stream for a body anchor instead of reading
-  `_body_tail` through `_last_body_kv` (or `_last_dotted_kv` on an
+  `_body_tail` through `_last_body_kv` (or `last_dotted_kv` on an
   implicit table).
 - "Fixing" formatting differences in the writer's output without
   adding a round-trip test that proves it.

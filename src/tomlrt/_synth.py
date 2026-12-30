@@ -37,14 +37,16 @@ from tomlrt._container import (
 )
 from tomlrt._inline_synth import build_value
 from tomlrt._kind import _Kind
-from tomlrt._layout_ops import (
-    _retarget_separator,
+from tomlrt._layout import (
     clone_aot_entry_layout,
     clone_graft_slots,
-    extract_subtree_slots,
     has_dotted_kvs,
     has_owned_headers,
     split_subtree_slots,
+)
+from tomlrt._layout_ops import (
+    _retarget_separator,
+    extract_subtree_slots,
 )
 from tomlrt._scalar import SCALAR_TYPES, scalar_node
 from tomlrt._slots import (
