@@ -12115,16 +12115,11 @@ def test_promote_refusals_are_all_toml_errors() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_aot_pop_positive_out_of_range() -> None:
+@pytest.mark.parametrize("index", [99, -5])
+def test_aot_pop_out_of_range(index: int) -> None:
     doc = tomlrt.loads("[[a]]\nx = 1\n")
     with pytest.raises(IndexError, match="out of range"):
-        doc.aot("a").pop(99)
-
-
-def test_aot_pop_negative_out_of_range() -> None:
-    doc = tomlrt.loads("[[a]]\nx = 1\n")
-    with pytest.raises(IndexError, match="out of range"):
-        doc.aot("a").pop(-5)
+        doc.aot("a").pop(index)
 
 
 def test_aot_delitem_out_of_range() -> None:

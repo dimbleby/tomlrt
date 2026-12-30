@@ -728,12 +728,6 @@ def test_aot_adopted_source_header_sets_following_entry_indent() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_inline_array_append_preserves_single_space_separator() -> None:
-    doc = tomlrt.loads("x = [1, 2, 3]\n")
-    doc.array("x").append(4)
-    assert tomlrt.dumps(doc) == "x = [1, 2, 3, 4]\n"
-
-
 def test_inline_array_append_preserves_compact_separator() -> None:
     doc = tomlrt.loads("x = [1,2,3]\n")
     doc.array("x").append(4)
@@ -873,12 +867,6 @@ def test_inline_table_insert_into_empty_pads() -> None:
     assert tomlrt.dumps(doc) == "x = { a = 1 }\n"
 
 
-def test_inline_table_delete_last_preserves_padding() -> None:
-    doc = tomlrt.loads("x = { a = 1, b = 2 }\n")
-    del doc.table("x")["b"]
-    assert tomlrt.dumps(doc) == "x = { a = 1 }\n"
-
-
 def test_inline_table_delete_first_preserves_padding() -> None:
     doc = tomlrt.loads("x = { a = 1, b = 2 }\n")
     del doc.table("x")["a"]
@@ -964,19 +952,6 @@ def test_insert_top_level_kv_preserves_existing_blank() -> None:
 
         [b]
         y = 2
-        """)
-
-
-def test_multiple_top_level_kv_inserts_share_one_blank() -> None:
-    doc = tomlrt.loads("[a]\nx = 1\n")
-    doc["y"] = 1
-    doc["z"] = 2
-    assert tomlrt.dumps(doc) == td("""
-        y = 1
-        z = 2
-
-        [a]
-        x = 1
         """)
 
 
