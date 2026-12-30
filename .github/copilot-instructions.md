@@ -249,7 +249,8 @@ maintains rather than making construction go through live edits.
   / delete on the doc-stream linked list; `_bindings` and
   `_body_tail` bookkeeping; KV / section / AoT-entry append; subtree
   rehome. `bind_new` installs prepared values for new keys, replacements,
-  section bodies and promotions without re-entering public assignment.
+  section bodies and inline-table promotion without re-entering public
+  assignment.
   For a KV it prepares the scalar node or calls `build_live_value`, then
   places the slot before publishing the value in dict storage.
   `install_layout` places sections and whole AoTs by shape, whether
@@ -261,8 +262,8 @@ maintains rather than making construction go through live edits.
   optional argument and splice there directly, or else where a new key would
   go; nothing is moved afterwards. A header may use the gap only if no KV
   follows, so even a part-built section there has nothing to swallow.
-  Populated AoTs install their entries directly, without an intermediate
-  `key = []` placeholder or parent promotion. First entries use the same
+  Populated AoTs, including promoted arrays, install directly without
+  a `key = []` placeholder or parent promotion. First entries use the same
   local, scope-safe child anchor as section children; only genuinely empty
   AoTs materialise a placeholder.
   `_install_entry` is the one way in for an AoT entry, whether it is moved,

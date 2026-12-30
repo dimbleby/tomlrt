@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Promoting a dotted array of inline tables now uses the document's
+  usual section spacing, even after an empty section.
 - Errors for a section or array of tables inside an inline array now
   identify the array rather than calling it an inline table.
 

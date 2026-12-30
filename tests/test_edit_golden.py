@@ -4148,9 +4148,20 @@ def test_promote_array_preserves_source_kv_leading_and_trailing() -> None:
 
 
 def test_promote_array_moves_trailing_comment_to_header_only_entry() -> None:
-    doc = tomlrt.loads("servers = [{}]  # tail\n")
-    doc.promote_array("servers")
-    assert tomlrt.dumps(doc) == "[[servers]]  # tail\n"
+    doc = tomlrt.loads(
+        td("""
+        app.servers = [{}]  # tail
+        [other]
+        """)
+    )
+    doc.table("app").promote_array("servers")
+    rendered = tomlrt.dumps(doc)
+    assert rendered == td("""
+        [other]
+
+        [[app.servers]]  # tail
+        """)
+    assert _reparses(rendered) == doc.to_dict()
 
 
 def test_promote_array_moves_trailing_comment_with_no_preceding_whitespace() -> None:
