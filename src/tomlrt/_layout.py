@@ -11,15 +11,23 @@ import operator
 from typing import TYPE_CHECKING, TypeGuard
 
 from tomlrt._kind import _Kind
-from tomlrt._slots import KVSlot, StructuralHeaderSlot, retarget_slot_newlines
+from tomlrt._slots import (
+    KVSlot,
+    StructuralHeaderSlot,
+    ensure_terminator,
+    retarget_separator,
+    retarget_slot_newlines,
+    stitch_run,
+)
+from tomlrt._trivia import leading_comment_block, split_line
 from tomlrt._values import respell_key_prefix
 from tomlrt._view import is_aot, is_inline_value, is_section, is_structural
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Iterable, Iterator, Mapping
 
     from tomlrt._array import AoT, Array
-    from tomlrt._container import Container
+    from tomlrt._container import Container, Document, Table
     from tomlrt._slots import Slot
 
 
@@ -368,3 +376,91 @@ def clone_aot_entry_layout(
         header.is_aot = True
         slots.remove(header)
     return header, *split_subtree_slots(slots, len(path) + 1)
+
+
+def has_extractable_layout(data: Mapping[str, object]) -> TypeGuard[Table]:
+    """True when ``data`` is a `Table` that owns section layout.
+
+    A section-backed table — implicit ones and ``[[aot]]`` entries
+    included — owns slots that can be cloned and re-rooted at a document
+    of their own. An inline table has no section layout, and a detached
+    factory table has none yet.
+    """
+    return (
+        is_section(data)
+        and data._layout_root is not None  # noqa: SLF001
+        and data._kind in {_Kind.SECTION, _Kind.IMPLICIT_SECTION}  # noqa: SLF001
+    )
+
+
+def section_leading(doc: Document) -> str:
+    """Trivia for a fresh section header.
+
+    Empty doc → no leading; otherwise use the document's stable
+    structural-header spacing convention learned when it was parsed
+    (or the canonical blank-separated default for a fresh document).
+    """
+    if doc._head is None:  # noqa: SLF001
+        return ""
+    return doc._newline if doc._section_blank_separated else ""  # noqa: SLF001
+
+
+def _hoist_root_level_kvs(run: list[Slot], doc: Document) -> list[Slot]:
+    """Move the document root's own keys ahead of any header in ``run``.
+
+    A re-rooted key is only in scope before the first header, and a
+    forward-declared descendant (``[a.b]`` written above its own ``[a]``)
+    leaves one after one. The seam that opens was never a boundary in
+    the source, so it takes the document's section spacing.
+    """
+    body, blocks = split_subtree_slots(run, 1)
+    if body == run[: len(body)]:
+        return run
+    retarget_separator(blocks[0], section_leading(doc))
+    return body + blocks
+
+
+def _promoted_header_comments(head: StructuralHeaderSlot, nl: str) -> str:
+    """Render a dropped header's own comments as free-standing lines.
+
+    Extraction discards the table's header, so the comments that would
+    travel with it under reorder — its above-block and its EOL comment —
+    become the extracted document's opening block instead. The trailing
+    blank keeps that block from attaching itself to the first construct.
+    """
+    above = leading_comment_block(head.leading)
+    if "#" in head.eol:
+        above += f"{split_line(head.eol)[1]}{nl}"
+    if not above:
+        return ""
+    return above if above.endswith(nl * 2) else above + nl
+
+
+def extract_subtree_slots(src_table: Container) -> tuple[list[Slot], str]:
+    """Clone ``src_table``'s subtree as a stand-alone document's slot run.
+
+    Returns the cloned run — linked, rebased to a document root, and
+    ordered so a re-parse sees the same shape — plus the comment text
+    promoted off the table's own header, which re-rooting drops. The
+    source document is left untouched.
+    """
+    doc = src_table._layout_root  # noqa: SLF001
+    assert doc is not None, "subtree extraction requires an attached container"
+    nl = doc._newline  # noqa: SLF001
+    cloned, header = clone_subtree(src_table, (), (), nl)
+    assert cloned, "implicit section has no slots"
+    promoted = ""
+    if header is not None:
+        promoted = _promoted_header_comments(header, nl)
+        # A forward-declared descendant can precede it.
+        cloned.remove(header)
+    cloned = _hoist_root_level_kvs(cloned, doc)
+    if cloned:
+        # The run starts a document of its own: it keeps the comment
+        # block it owns but not the separator that positioned it, and
+        # the source document's final line may lack a terminator.
+        retarget_separator(cloned[0], "")
+        for s in cloned[:-1]:
+            ensure_terminator(s, nl)
+    stitch_run(None, cloned, None)
+    return cloned, promoted

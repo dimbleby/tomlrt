@@ -1152,7 +1152,7 @@ class Document(Container):
 
             populate_cloned_document(self, data)
             return
-        if _has_extractable_layout(data):
+        if _layout.has_extractable_layout(data):
             from tomlrt._build import populate_extracted_document  # noqa: PLC0415
 
             populate_extracted_document(self, data)
@@ -1242,21 +1242,6 @@ def _check_inline_promotable(v: Container, key: str) -> None:
 def _is_inline_table(v: object) -> TypeGuard[Container]:
     """True iff ``v`` is an inline Container."""
     return isinstance(v, Container) and v._inline  # noqa: SLF001
-
-
-def _has_extractable_layout(data: Mapping[str, object]) -> TypeGuard[Table]:
-    """True when ``data`` is a `Table` that owns section layout.
-
-    A section-backed table — implicit ones and ``[[aot]]`` entries
-    included — owns slots that can be cloned and re-rooted at a document
-    of their own. An inline table has no section layout, and a detached
-    factory table has none yet.
-    """
-    return (
-        isinstance(data, Table)
-        and data._layout_root is not None  # noqa: SLF001
-        and data._kind in {_Kind.SECTION, _Kind.IMPLICIT_SECTION}  # noqa: SLF001
-    )
 
 
 # `_array` depends on `Container` for `Table`, so the import is at the

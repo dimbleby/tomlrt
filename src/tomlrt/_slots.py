@@ -21,7 +21,7 @@ if sys.version_info >= (3, 12):
 else:  # pragma: no cover -- backport for Python < 3.12
     from typing_extensions import override
 
-from tomlrt._trivia import retarget_newlines
+from tomlrt._trivia import retarget_newlines, separator_end
 from tomlrt._values import (
     make_keyparts,
     render_dotted,
@@ -406,6 +406,23 @@ def _respread(left: Slot, right: Slot, count: int) -> None:
         cur = cur._next  # noqa: SLF001
 
 
+def leading_at(slot: Slot, position: Slot) -> str:
+    """Keep the position's separator and the moving slot's attached comments."""
+    source, target = slot.leading, position.leading
+    if source == target:
+        return source
+    return target[: separator_end(target)] + source[separator_end(source) :]
+
+
+def retarget_separator(slot: Slot, new_separator: str) -> None:
+    """Replace ``slot.leading``'s positional prefix with ``new_separator``.
+
+    Keep all comment groups and their indentation; only the blank
+    separator before them is replaced.
+    """
+    slot.leading = new_separator + slot.leading[separator_end(slot.leading) :]
+
+
 def ensure_terminator(slot: Slot, nl: str) -> None:
     """Give ``slot`` a trailing ``nl`` if it lacks one.
 
@@ -434,6 +451,8 @@ __all__ = [
     "Slot",
     "StructuralHeaderSlot",
     "ensure_terminator",
+    "leading_at",
+    "retarget_separator",
     "retarget_slot_newlines",
     "stitch_run",
     "synthetic_header",

@@ -31,16 +31,20 @@ from tomlrt._slots import (
     KVSlot,
     StructuralHeaderSlot,
     ensure_terminator,
+    leading_at,
+    retarget_separator,
     stitch_run,
     synthetic_header,
 )
 from tomlrt._trivia import (
+    leading_comment_block,
     leading_has_blank_line,
     retarget_newlines,
     separator_end,
     split_line,
     strip_trailing_ws,
     trailing_ws,
+    with_leading_comment_block,
 )
 from tomlrt._typecheck import _mapping_items
 from tomlrt._values import (
@@ -148,9 +152,7 @@ def _take_leading(head: Slot, saved: str, *, from_kv: bool) -> None:
     """Position ``head`` as the slot it replaces was, keeping its own comments."""
     leading = saved
     if "#" in saved or "#" in head.leading:
-        leading = _with_leading_comment_block(
-            saved, _leading_comment_block(head.leading)
-        )
+        leading = with_leading_comment_block(saved, leading_comment_block(head.leading))
     if (
         from_kv
         and isinstance(head, StructuralHeaderSlot)
@@ -570,7 +572,7 @@ def _transplant_to_orphan(
                 _layout.rebase_slot(slot, len(path), path, (), nl)
         if slots[0] is not outer[0]:
             ensure_terminator(outer[-1], nl)
-            _retarget_separator(slots[0], nl if orphan._section_blank_separated else "")  # noqa: SLF001
+            retarget_separator(slots[0], nl if orphan._section_blank_separated else "")  # noqa: SLF001
             blocks = (s for s in slots if not _layout.spells_own_key(s, len(path)))
             slots = [*outer, *blocks]
     _link_run_between(None, slots, None, orphan)
@@ -686,7 +688,7 @@ def _promote_implicit(
 ) -> None:
     """Give a purely implicit ``c`` a header, to hold its first key."""
     doc = c._attached_doc  # noqa: SLF001
-    header = synthetic_header(c._path, _build_section_leading(doc), doc._newline)  # noqa: SLF001
+    header = synthetic_header(c._path, _layout.section_leading(doc), doc._newline)  # noqa: SLF001
     kv = _new_kv_slot("", doc, c._path, (key,), value)  # noqa: SLF001
     first_child = None
     if place is None:
@@ -701,7 +703,7 @@ def _promote_implicit(
             header.leading = ""
     else:
         separator = first_child.leading[: separator_end(first_child.leading)]
-        _retarget_separator(first_child, header.leading)
+        retarget_separator(first_child, header.leading)
         header.leading = separator
         _splice_block_after((header, kv), first_child._prev, doc)  # noqa: SLF001
 
@@ -802,36 +804,10 @@ def _maybe_demote_synthetic_empty_header(parent: Container) -> None:
         return
     doc = parent._attached_doc  # noqa: SLF001
     unlink_slot(header, doc)
-    successor.leading = _leading_at(successor, header)
+    successor.leading = leading_at(successor, header)
     header.container = None
     parent._header = None  # noqa: SLF001
     parent._body_tail = None  # noqa: SLF001
-
-
-def _leading_at(slot: Slot, position: Slot) -> str:
-    """Keep the position's separator and the moving slot's attached comments."""
-    source, target = slot.leading, position.leading
-    if source == target:
-        return source
-    return target[: separator_end(target)] + source[separator_end(source) :]
-
-
-def _retarget_separator(slot: Slot, new_separator: str) -> None:
-    """Replace ``slot.leading``'s positional prefix with ``new_separator``.
-
-    Keep all comment groups and their indentation; only the blank
-    separator before them is replaced.
-    """
-    slot.leading = new_separator + slot.leading[separator_end(slot.leading) :]
-
-
-def _leading_comment_block(leading: str) -> str:
-    return strip_trailing_ws(leading[separator_end(leading) :])
-
-
-def _with_leading_comment_block(leading: str, block: str) -> str:
-    separator = separator_end(leading)
-    return leading[:separator] + block + trailing_ws(leading)
 
 
 def _declaration_comments(
@@ -839,7 +815,7 @@ def _declaration_comments(
 ) -> tuple[str, str]:
     if slot is None or ("#" not in slot.leading and "#" not in slot.eol):
         return "", ""
-    leading = _leading_comment_block(slot.leading)
+    leading = leading_comment_block(slot.leading)
     if leading and nl is not None:
         leading = retarget_newlines(leading, nl)
     eol = slot.eol.rstrip("\r\n") if "#" in slot.eol else ""
@@ -852,7 +828,7 @@ def _merge_comments(
     """Prefer incoming comments in each channel, retaining the destination frame."""
     leading, eol = incoming[0] or previous[0], incoming[1] or previous[1]
     if leading:
-        slot.leading = _with_leading_comment_block(slot.leading, leading)
+        slot.leading = with_leading_comment_block(slot.leading, leading)
     if eol:
         slot.eol = eol + split_line(slot.eol)[2]
     if (leading or eol) and isinstance(slot, StructuralHeaderSlot):
@@ -870,18 +846,6 @@ def _keep_new_head_comments_attached(doc: Document, old_head: Slot | None) -> No
         and _split_preamble(head.leading)[0]
     ):
         head.leading = doc._newline + head.leading  # noqa: SLF001
-
-
-def _build_section_leading(doc: Document) -> str:
-    """Trivia for a fresh section header.
-
-    Empty doc → no leading; otherwise use the document's stable
-    structural-header spacing convention learned when it was parsed
-    (or the canonical blank-separated default for a fresh document).
-    """
-    if doc._head is None:  # noqa: SLF001
-        return ""
-    return doc._newline if doc._section_blank_separated else ""  # noqa: SLF001
 
 
 def attach_aot(
@@ -1116,67 +1080,6 @@ def _populate_promoted_inline_entries(
         dict.__setitem__(leaf_parent, leaf, decoded)
 
 
-def _hoist_root_level_kvs(run: list[Slot], doc: Document) -> list[Slot]:
-    """Move the document root's own keys ahead of any header in ``run``.
-
-    A re-rooted key is only in scope before the first header, and a
-    forward-declared descendant (``[a.b]`` written above its own ``[a]``)
-    leaves one after one. The seam that opens was never a boundary in
-    the source, so it takes the document's section spacing.
-    """
-    body, blocks = _layout.split_subtree_slots(run, 1)
-    if body == run[: len(body)]:
-        return run
-    _retarget_separator(blocks[0], _build_section_leading(doc))
-    return body + blocks
-
-
-def _promoted_header_comments(head: StructuralHeaderSlot, nl: str) -> str:
-    """Render a dropped header's own comments as free-standing lines.
-
-    Extraction discards the table's header, so the comments that would
-    travel with it under reorder — its above-block and its EOL comment —
-    become the extracted document's opening block instead. The trailing
-    blank keeps that block from attaching itself to the first construct.
-    """
-    above = _leading_comment_block(head.leading)
-    if "#" in head.eol:
-        above += f"{split_line(head.eol)[1]}{nl}"
-    if not above:
-        return ""
-    return above if above.endswith(nl * 2) else above + nl
-
-
-def extract_subtree_slots(src_table: Container) -> tuple[list[Slot], str]:
-    """Clone ``src_table``'s subtree as a stand-alone document's slot run.
-
-    Returns the cloned run — linked, rebased to a document root, and
-    ordered so a re-parse sees the same shape — plus the comment text
-    promoted off the table's own header, which re-rooting drops. The
-    source document is left untouched.
-    """
-    doc = src_table._layout_root  # noqa: SLF001
-    assert doc is not None, "subtree extraction requires an attached container"
-    nl = doc._newline  # noqa: SLF001
-    cloned, header = _layout.clone_subtree(src_table, (), (), nl)
-    assert cloned, "implicit section has no slots"
-    promoted = ""
-    if header is not None:
-        promoted = _promoted_header_comments(header, nl)
-        # A forward-declared descendant can precede it.
-        cloned.remove(header)
-    cloned = _hoist_root_level_kvs(cloned, doc)
-    if cloned:
-        # The run starts a document of its own: it keeps the comment
-        # block it owns but not the separator that positioned it, and
-        # the source document's final line may lack a terminator.
-        _retarget_separator(cloned[0], "")
-        for s in cloned[:-1]:
-            ensure_terminator(s, nl)
-    stitch_run(None, cloned, None)
-    return cloned, promoted
-
-
 def install_layout(
     parent: Container,
     key: str,
@@ -1223,7 +1126,7 @@ def install_layout(
     else:
         first = slots[0]
         assert isinstance(first, StructuralHeaderSlot)
-        _retarget_separator(first, _build_section_leading(doc))
+        retarget_separator(first, _layout.section_leading(doc))
         _splice_block_after(slots, _child_header_anchor(parent, place), doc)
 
     if move:
@@ -1271,12 +1174,12 @@ def _splice_implicit_run(
         if place is not None and place.takes_kv:
             after = place.after
         if after is None:
-            _retarget_separator(body[0], "")
+            retarget_separator(body[0], "")
         _splice_body(body, after, doc)
         _advance_body_tail(host, body[-1])
     if blocks:
         if slots[0] is blocks[0]:
-            _retarget_separator(blocks[0], _build_section_leading(doc))
+            retarget_separator(blocks[0], _layout.section_leading(doc))
         anchor = (
             host._body_tail if body else _child_header_anchor(dest_parent, place)  # noqa: SLF001
         )
@@ -1314,7 +1217,7 @@ def attach_section_at(
     doc = parent._attached_doc  # noqa: SLF001
     full_path = (*parent._path, *sub)  # noqa: SLF001
 
-    leading = _build_section_leading(doc)
+    leading = _layout.section_leading(doc)
     header = synthetic_header(full_path, leading, doc._newline)  # noqa: SLF001
     if keep_header:
         header.synthetic = False
@@ -1461,13 +1364,13 @@ def _insert_entry_header(
     if index < length:
         target = aot[index]._header  # noqa: SLF001
         assert target is not None
-        header.leading = _leading_at(header, target)
+        header.leading = leading_at(header, target)
         if index == 0:
-            _retarget_separator(target, _aot_separator(aot, doc))
+            retarget_separator(target, _aot_separator(aot, doc))
         predecessor = target._prev  # noqa: SLF001
     else:
-        separator = _aot_separator(aot, doc) if length else _build_section_leading(doc)
-        _retarget_separator(header, separator)
+        separator = _aot_separator(aot, doc) if length else _layout.section_leading(doc)
+        retarget_separator(header, separator)
         predecessor = _aot_append_anchor(aot, place)
     _splice_block_after([header], predecessor, doc)
 
@@ -1488,11 +1391,11 @@ def _vacate_entry(
     own = body._header if isinstance(body, _container.Container) else None  # noqa: SLF001
     moving = own if id(body) in reused else None
     header = (moving or old).clone()
-    header.leading = _leading_at(header, old)
+    header.leading = leading_at(header, old)
     ensure_terminator(header, doc._newline)  # noqa: SLF001
     if moving is None:
         if id(previous) in reused:
-            header.leading = _with_leading_comment_block(header.leading, "")
+            header.leading = with_leading_comment_block(header.leading, "")
             header.eol = split_line(header.eol)[2]
         incoming = _declaration_comments(own, nl=doc._newline)  # noqa: SLF001
         _merge_comments(header, incoming, ("", ""))
@@ -1571,9 +1474,7 @@ def renormalise_aot_order(aot: AoT, new_logical_order: Sequence[Table]) -> None:
     groups: dict[Slot | None, list[tuple[list[Slot], str]]] = {}
     for position, block in moves:
         anchor = position[0]._prev  # noqa: SLF001
-        groups.setdefault(anchor, []).append(
-            (block, _leading_at(block[0], position[0]))
-        )
+        groups.setdefault(anchor, []).append((block, leading_at(block[0], position[0])))
         _cut_slots(doc, position)
     for anchor, placements in groups.items():
         _place_blocks(doc, anchor, placements)
@@ -1781,9 +1682,9 @@ def sort_container(
 
     placements: list[tuple[list[Slot], str]] = []
     if header_slot is not None:
-        placements.append(([header_slot], _leading_at(header_slot, earliest_owned)))
+        placements.append(([header_slot], leading_at(header_slot, earliest_owned)))
         if header_slot is not earliest_owned:
-            earliest_owned.leading = _leading_at(earliest_owned, header_slot)
+            earliest_owned.leading = leading_at(earliest_owned, header_slot)
     for groups, other in ((leaves, sections), (sections, leaves)):
         # Dict insertion order is physical order within this partition.
         # Mixed keys exchange separators only with other mixed keys.
@@ -1795,7 +1696,7 @@ def sort_container(
             if name in groups:
                 block = groups[name]
                 position = (mixed if name in other else pure).popleft()
-                placements.append((block, _leading_at(block[0], position)))
+                placements.append((block, leading_at(block[0], position)))
 
     _place_blocks(doc, anchor_prev, placements)
     _terminate_unless_tail(old_tail, doc)

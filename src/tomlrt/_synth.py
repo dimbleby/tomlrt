@@ -30,7 +30,6 @@ from tomlrt._container import (
     DEFAULT_NEWLINE,
     Container,
     Document,
-    _has_extractable_layout,
     _is_inline_table,
     _reorder_dict_storage,
 )
@@ -39,18 +38,17 @@ from tomlrt._kind import _Kind
 from tomlrt._layout import (
     clone_aot_entry_layout,
     clone_graft_slots,
+    extract_subtree_slots,
     has_dotted_kvs,
+    has_extractable_layout,
     has_owned_headers,
     split_subtree_slots,
-)
-from tomlrt._layout_ops import (
-    _retarget_separator,
-    extract_subtree_slots,
 )
 from tomlrt._scalar import SCALAR_TYPES, scalar_node
 from tomlrt._slots import (
     KVSlot,
     ensure_terminator,
+    retarget_separator,
     stitch_run,
     synthetic_header,
 )
@@ -328,7 +326,7 @@ def _emit(
         if isinstance(node, _Graft):
             # The clone brings its own comments; only the blank line
             # that positions it here is the destination's to say.
-            _retarget_separator(node.blocks[0], "" if not out else nl)
+            retarget_separator(node.blocks[0], "" if not out else nl)
             out.extend(node.blocks)
             continue
         if isinstance(node, _Plan):
@@ -345,7 +343,7 @@ def _emit(
                 )
             if entry_header is None:
                 entry_header = synthetic_header(sub, "", nl, opens_entry=True)
-            _retarget_separator(entry_header, "" if not out else nl)
+            retarget_separator(entry_header, "" if not out else nl)
             out.append(entry_header)
             if isinstance(entry, _Plan):
                 _emit(entry, out, nl, header=False)
@@ -450,7 +448,7 @@ def render_mapping(data: Mapping[str, object]) -> str:
     A section-backed `Table` supplies extracted source slots so its
     layout is preserved.
     """
-    if _has_extractable_layout(data):
+    if has_extractable_layout(data):
         slots, preamble = extract_subtree_slots(data)
     else:
         _unused, slots = _slot_run(data, DEFAULT_NEWLINE)
