@@ -47,6 +47,13 @@ from tomlrt._comments import (
     _header_leading_get,
     _header_leading_set,
 )
+from tomlrt._copy import (
+    copy_input,
+    independent_of,
+    replace_payload,
+    snapshot,
+    to_python,
+)
 from tomlrt._errors import TOMLError
 from tomlrt._format import (
     _prepare_indent,
@@ -58,11 +65,6 @@ from tomlrt._format import (
 from tomlrt._inline_comments import _InlineAdapter
 from tomlrt._inline_synth import build_live_value
 from tomlrt._input import (
-    copy_input,
-    independent_of,
-    replace_payload,
-    snapshot,
-    to_python,
     validate_input,
 )
 from tomlrt._kind import _Kind

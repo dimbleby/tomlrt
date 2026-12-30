@@ -26,6 +26,14 @@ from tomlrt._comma_ops import (
     splice_insert,
     splice_out,
 )
+from tomlrt._copy import (
+    clone_private_layout,
+    copy_input,
+    independent_of,
+    replace_payload,
+    snapshot,
+    to_python,
+)
 from tomlrt._format import (
     _prepare_indent,
     _resolve_format_options,
@@ -34,12 +42,6 @@ from tomlrt._format import (
 )
 from tomlrt._inline_synth import build_live_value, fill_inline_array
 from tomlrt._input import (
-    clone_private_layout,
-    copy_input,
-    independent_of,
-    replace_payload,
-    snapshot,
-    to_python,
     validate_input,
     validate_mapping_items,
 )

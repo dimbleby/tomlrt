@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING
 
 from tomlrt import _array, _container
 from tomlrt._errors import TOMLError
-from tomlrt._input import detached_inline_value, unrepresentable_message
+from tomlrt._inline_ops import detached_inline_value
+from tomlrt._input import unrepresentable_message
 from tomlrt._kind import _Kind
 from tomlrt._scalar import scalar_node
 from tomlrt._typecheck import _mapping_items, _validate_key

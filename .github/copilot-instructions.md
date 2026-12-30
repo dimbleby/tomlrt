@@ -225,9 +225,11 @@ them. Read roughly in this order:
 - **`_inline_synth.py`** — `build_value` validates and builds syntax alone
   for document planning. `build_live_value` takes validated edit inputs
   and builds both syntax and live views, preserving adoptable identities.
-- **`_input.py`** — recursive validation, snapshotting and copying shared
-  by mapping and sequence views. Distinguish raw inputs, which may share
-  children, from materialized views, which own their descendants.
+- **`_input.py`** — recursive validation for inline and structural
+  contexts. Uses the shared view contract, not the concrete classes.
+- **`_copy.py`** — snapshotting, copying and exporting shared by mapping
+  and sequence views. Distinguish raw inputs, which may share children,
+  from materialized views, which own their descendants.
 - **`_layout.py`** — discover hosts, headers, dotted keys, owned slots
   and formatting scopes. Clone, split and rebase subtree runs without
   placing them in a live document. Neither this module nor `_inline_ops`
