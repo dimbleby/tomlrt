@@ -10,11 +10,10 @@ import itertools
 import operator
 from typing import TYPE_CHECKING, TypeGuard
 
-from tomlrt import _array, _container
 from tomlrt._kind import _Kind
 from tomlrt._slots import KVSlot, StructuralHeaderSlot, retarget_slot_newlines
 from tomlrt._values import respell_key_prefix
-from tomlrt._view import is_inline_value, is_structural
+from tomlrt._view import is_aot, is_inline_value, is_section, is_structural
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
@@ -22,6 +21,8 @@ if TYPE_CHECKING:
     from tomlrt._array import AoT, Array
     from tomlrt._container import Container
     from tomlrt._slots import Slot
+
+
 slot_order = operator.attrgetter("_order")
 """The sort key of linked slots in doc-stream order."""
 
@@ -41,9 +42,7 @@ def host_kv_slot(view: Array | Container) -> KVSlot | None:
     while is_inline_value(up):
         cur = up
         up = cur._host  # noqa: SLF001
-    assert isinstance(up, _container.Container), (
-        "internal: attached value has no host container"
-    )
+    assert isinstance(up, dict), "internal: attached value has no host container"
     return up._bindings[cur._name]  # noqa: SLF001
 
 
@@ -51,7 +50,7 @@ def nearest_header_host(c: Container, names: list[str] | None = None) -> Contain
     """Find the physical host, optionally collecting the suffix leaf first."""
     while c._header is None:  # noqa: SLF001
         parent = c._host  # noqa: SLF001
-        if not isinstance(parent, _container.Container) or (
+        if not isinstance(parent, dict) or (
             parent._layout_root is not c._layout_root  # noqa: SLF001
         ):
             break
@@ -67,7 +66,7 @@ def binding_declaration(parent: Container, key: str) -> Slot | None:
     if direct is not None:
         return direct
     value = dict.__getitem__(parent, key)
-    return value._header if _container._is_section(value) else None  # noqa: SLF001
+    return value._header if is_section(value) else None  # noqa: SLF001
 
 
 def binding_primary(parent: Container, key: str) -> Slot:
@@ -76,11 +75,11 @@ def binding_primary(parent: Container, key: str) -> Slot:
     if decl is not None:
         return decl
     val = dict.__getitem__(parent, key)
-    if isinstance(val, _array.AoT):
+    if is_aot(val):
         header = val[0]._header  # noqa: SLF001
         assert header is not None
         return header
-    assert _container._is_section(val)  # noqa: SLF001
+    assert is_section(val)
     first = min(_iter_dotted_kvs(val), key=slot_order, default=None)
     if first is not None:
         return first
@@ -104,7 +103,7 @@ def iter_subtree_headers(
     pending: list[Container | AoT] = [view]
     while pending:
         node = pending.pop()
-        if isinstance(node, _array.AoT):
+        if isinstance(node, list):
             if first_per_aot and list.__len__(node):
                 # A factory may not have an opening header yet.
                 first = list.__getitem__(node, 0)._header  # noqa: SLF001
@@ -136,7 +135,7 @@ def last_headed(view: Container) -> Container | None:
         child = next(children, None)
         if child is not None:
             pending.append((child, _header_candidates(child)))
-        elif isinstance(node, _array.AoT) or node._header is None:  # noqa: SLF001
+        elif isinstance(node, list) or node._header is None:  # noqa: SLF001
             pending.pop()
         else:
             return node
@@ -145,7 +144,7 @@ def last_headed(view: Container) -> Container | None:
 
 def _header_candidates(view: Container | AoT) -> Iterator[Container | AoT]:
     """Visit children that can own headers, in reverse key or entry order."""
-    if isinstance(view, _array.AoT):
+    if isinstance(view, list):
         yield from list.__reversed__(view)
         return
     bindings = view._bindings  # noqa: SLF001
@@ -153,10 +152,10 @@ def _header_candidates(view: Container | AoT) -> Iterator[Container | AoT]:
         return
     for key in itertools.filterfalse(bindings.__contains__, reversed(dict.keys(view))):
         child = dict.__getitem__(view, key)
-        if isinstance(child, _container.Container):
+        if is_section(child):
             if child._header is not None or len(child._bindings) != len(child):  # noqa: SLF001
                 yield child
-        elif isinstance(child, _array.AoT):
+        elif is_aot(child):
             yield child
 
 
@@ -165,11 +164,11 @@ def _iter_dotted_kvs(view: Container | AoT) -> Iterator[KVSlot]:
     pending: list[Container | AoT] = [view]
     while pending:
         node = pending.pop()
-        if isinstance(node, _array.AoT) or node._header is not None:  # noqa: SLF001
+        if isinstance(node, list) or node._header is not None:  # noqa: SLF001
             continue
         yield from node._bindings.values()  # noqa: SLF001
         if len(node._bindings) != len(node):  # noqa: SLF001
-            pending.extend(filter(_container._is_section, dict.values(node)))  # noqa: SLF001
+            pending.extend(filter(is_section, dict.values(node)))
 
 
 def has_dotted_kvs(view: Container) -> bool:
@@ -183,7 +182,7 @@ def last_dotted_kv(view: Container) -> KVSlot | None:
     while pending:
         node, children = pending[-1]
         for key, child in children:
-            if isinstance(child, _container.Table) and not child._inline:  # noqa: SLF001
+            if is_section(child):
                 if child._header is None:  # noqa: SLF001
                     pending.append((child, reversed(dict.items(child))))
                     break
@@ -211,9 +210,10 @@ def _expand_header_run(header: StructuralHeaderSlot, out: list[Slot]) -> None:
 
 def owned_slots(view: Container | AoT) -> list[Slot]:
     """Every slot ``view``'s subtree spans, in doc-stream order."""
-    if isinstance(view, _container.Document):
+    doc = view._layout_root  # noqa: SLF001
+    if view is doc:
         slots: list[Slot] = []
-        cur = view._head  # noqa: SLF001
+        cur = doc._head  # noqa: SLF001
         while cur is not None:
             slots.append(cur)
             cur = cur._next  # noqa: SLF001
@@ -246,12 +246,12 @@ def format_scopes(c: Container) -> Iterator[tuple[list[Slot], bool]]:
     pending: list[Container] = [c]
     while pending:
         for child in pending.pop().values():
-            if _container._is_section(child):  # noqa: SLF001
+            if is_section(child):
                 if child._header is None:  # noqa: SLF001
                     pending.append(child)
                 else:
                     yield owned_slots(child), True
-            elif isinstance(child, _array.AoT):
+            elif is_aot(child):
                 for entry in child:
                     yield owned_slots(entry), True
 
@@ -259,7 +259,7 @@ def format_scopes(c: Container) -> Iterator[tuple[list[Slot], bool]]:
 def subtree_depth(view: Container | AoT) -> int:
     """Measure a source from inside its subtree, independent of parent depth."""
     levels = 0
-    while isinstance(view, _container.Table) and view._header is None and view:  # noqa: SLF001
+    while isinstance(view, dict) and view._kind is _Kind.IMPLICIT_SECTION and view:  # noqa: SLF001
         if view._bindings:  # noqa: SLF001
             kv = next(iter(view._bindings.values()))  # noqa: SLF001
             return len(kv.host_path) + len(kv.key_path) - 1 - levels
@@ -329,7 +329,7 @@ def clone_subtree(
 ) -> tuple[list[Slot], StructuralHeaderSlot | None]:
     """Copy ``view``'s slots, rebased to ``path``, and pick out its own header."""
     depth = subtree_depth(view)
-    own = None if isinstance(view, _array.AoT) else view._header  # noqa: SLF001
+    own = None if isinstance(view, list) else view._header  # noqa: SLF001
     cloned: list[Slot] = []
     header: StructuralHeaderSlot | None = None
     for slot in owned_slots(view):

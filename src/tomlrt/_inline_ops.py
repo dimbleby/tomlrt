@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from tomlrt import _container, _layout
+from tomlrt import _layout
 from tomlrt._comma_ops import (
     _value_indent,
     _value_newline,
@@ -46,7 +46,7 @@ def _inline_location(
     while cur._value is None:  # noqa: SLF001
         names.append(cur._name)  # noqa: SLF001
         host = cur._host  # noqa: SLF001
-        assert isinstance(host, _container.Container), "dotted keys nest in tables"
+        assert isinstance(host, dict), "dotted keys nest in tables"
         cur = host
     names.reverse()
     return cur, cur._value, tuple(names)  # noqa: SLF001

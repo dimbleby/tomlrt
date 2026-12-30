@@ -48,7 +48,8 @@ from _helpers import (
     td,
 )
 from tomlrt import AoT, Array, Table
-from tomlrt._container import Container, _is_section
+from tomlrt._container import Container
+from tomlrt._view import is_section
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -155,7 +156,7 @@ def _view_paths(node: Container, prefix: tuple[str, ...] = ()) -> list[tuple[str
     out: list[tuple[str, ...]] = []
     for key in list(node.keys()):
         value = dict.__getitem__(node, key)
-        if _is_section(value):
+        if is_section(value):
             out.append((*prefix, key))
             out.extend(_view_paths(value, (*prefix, key)))
         elif isinstance(value, (AoT, Array)):
@@ -182,7 +183,7 @@ def _run_program(src: str, seed: int) -> None:
     if (
         isinstance(root, Container)
         and "a" in root
-        and _is_section(root["a"])
+        and is_section(root["a"])
         and rng.random() < 0.5
     ):
         orphan = root.pop("a")
@@ -306,7 +307,7 @@ def _run_program(src: str, seed: int) -> None:
                 target = _resolve(orphan, rng.choice([*paths, ()]))
                 # The orphan root itself may have become inline, which
                 # cannot hold a section.
-                if _is_section(target):
+                if is_section(target):
                     target.ensure_table(f"s{step}")
         else:
             doc[f"k{step}"] = step

@@ -111,7 +111,9 @@ them. Read roughly in this order:
   reads and writes through, or `None` when detached) and `_inline`
   (whether the view is an inline value), plus the `_view_children`
   hook for descent and the `is_inline_value` and
-  `is_structural` predicates over `_inline`. It also owns the copy
+  `is_structural` predicates over `_inline`. Use `is_section` and
+  `is_aot` on arbitrary inputs; only a known structural view can be
+  distinguished by `dict` versus `list` alone. It also owns the copy
   protocol. `__copy__` copies every nested view but shares scalars;
   `__deepcopy__` then copies those too. The `__copy__` stub makes a
   subclass that forgets to implement it raise rather than silently fall
@@ -228,7 +230,8 @@ them. Read roughly in this order:
   children, from materialized views, which own their descendants.
 - **`_layout.py`** — discover hosts, headers, dotted keys, owned slots
   and formatting scopes. Clone, split and rebase subtree runs without
-  placing them in a live document.
+  placing them in a live document. Neither this module nor `_inline_ops`
+  imports the concrete view classes at runtime.
 - **`_layout_ops.py`** — section-side mutation primitives: insert
   / delete / sort on the doc-stream linked list; `_bindings` and
   `_body_tail` bookkeeping; KV / section / AoT-entry append; subtree

@@ -52,6 +52,7 @@ from tomlrt._values import (
 from tomlrt._view import (
     can_adopt,
     contains,
+    is_section,
     is_structural,
     reset_displaced_views,
     retarget_views,
@@ -1397,7 +1398,7 @@ def _install_entry(
     parent = aot._host  # noqa: SLF001
     assert parent is not None
     path = (*parent._path, aot._name)  # noqa: SLF001
-    section = body if _container._is_section(body) else None  # noqa: SLF001
+    section = body if is_section(body) else None
     free = section is not None and can_adopt(section)
     table = section if free else _container.Table()
     assert isinstance(table, _container.Table)
