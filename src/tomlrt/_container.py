@@ -103,11 +103,7 @@ if TYPE_CHECKING:
 
     from tomlrt._format import FormatOptions
     from tomlrt._slots import KVSlot, Slot, StructuralHeaderSlot
-    from tomlrt._values import (
-        InlineTableValue,
-        Scalar,
-        Value,
-    )
+    from tomlrt._values import InlineTableValue, Scalar
 
 
 _T = TypeVar("_T")
@@ -464,12 +460,6 @@ class Container(_ViewBase, dict[str, Any]):
         assert isinstance(out, dict)
         return out
 
-    def _synth_local_value(
-        self, key: str, value: TomlInput
-    ) -> tuple[Value, DecodedValue]:
-        """Synthesise ``value`` for direct storage under ``key`` on ``self``."""
-        return build_live_value(value, self._layout_root, self, key)
-
     def _materialise_layout(self, *, keep_header: bool = False) -> None:
         """Give a factory backing layout without changing its public identity."""
         assert self._needs_layout
@@ -570,7 +560,7 @@ class Container(_ViewBase, dict[str, Any]):
         Existing inline bindings keep their KV slot; structural bindings
         are removed and the new KV positioned at their old anchor when safe.
         """
-        cst, decoded = self._synth_local_value(key, value)
+        cst, decoded = build_live_value(value, self._layout_root, self, key)
         old = dict.__getitem__(self, key)
         if is_structural(old):
             with _layout_ops.replacing(self, key) as place:
@@ -734,7 +724,7 @@ class Container(_ViewBase, dict[str, Any]):
     def _inline_setitem(self, key: str, value: TomlInput) -> None:
         # ``__setitem__`` has already rejected values an inline host
         # cannot store (``AoT``, sections, non-coerceable types).
-        cst, decoded = self._synth_local_value(key, value)
+        cst, decoded = build_live_value(value, self._layout_root, self, key)
         if key in self:
             # Overwriting displaces the old value, so a view of it must
             # stop resolving against the entry it no longer owns.
