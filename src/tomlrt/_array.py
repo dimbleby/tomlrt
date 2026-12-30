@@ -289,7 +289,7 @@ class Array(_ViewBase, list[Any]):
     @staticmethod
     def _validate_item(value: object) -> None:
         """Validate one value before synthesis can attach nested views."""
-        validate_input(value, inline_only=True, inline_kind="array")
+        validate_input(value, inline_only=True)
 
     def _synth_item(self, value: TomlInput) -> tuple[Value, DecodedValue]:
         """Synthesise one validated value for this inline array."""

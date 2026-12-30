@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any
 
 from tomlrt._errors import TOMLError
 from tomlrt._scalar import (
@@ -14,13 +14,27 @@ from tomlrt._scalar import (
 from tomlrt._typecheck import _mapping_items, _require_mapping, _validate_key
 from tomlrt._view import View, is_aot, is_container
 
+if TYPE_CHECKING:
+    from tomlrt._array import AoT
+    from tomlrt._container import Container
+
+
+def inline_error(value: Container | AoT, key: str | None) -> TOMLError:
+    """A rejected structural child is keyed in a table, unkeyed in an array."""
+    if isinstance(value, list):
+        child = "an array-of-tables"
+        host = "inline array" if key is None else "inline table"
+    else:
+        child = "a section-style table"
+        host = "inline array" if key is None else "inline-style table"
+    return TOMLError(f"cannot store {child} inside an {host}")
+
 
 def validate_input(
     v: object,
     *,
     inline_only: bool,
     key: str | None = None,
-    inline_kind: Literal["array", "table"] = "table",
 ) -> None:
     """Validate a value recursively for an inline or section context.
 
@@ -45,8 +59,7 @@ def validate_input(
     if isinstance(v, list):
         if is_aot(v):
             if inline_only:
-                msg = f"cannot store an array-of-tables inside an inline {inline_kind}"
-                raise TOMLError(msg)
+                raise inline_error(v, key)
             if v._needs_layout:  # noqa: SLF001
                 for entry in v:
                     mapping = _require_mapping(entry, label="AoT entry")
@@ -54,12 +67,11 @@ def validate_input(
             return
         if not isinstance(v, View):
             for child in v:
-                validate_input(child, inline_only=True, inline_kind="array")
+                validate_input(child, inline_only=True)
         return
     if is_container(v):
         if inline_only and not v._inline:  # noqa: SLF001
-            msg = "cannot store a section-style table inside an inline-style table"
-            raise TOMLError(msg)
+            raise inline_error(v, key)
         if v._needs_layout:  # noqa: SLF001
             validate_mapping_items(v, inline_only=v._inline)  # noqa: SLF001
         return

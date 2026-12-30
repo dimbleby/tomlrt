@@ -370,16 +370,33 @@ def test_dumps_of_an_attached_table_keeps_its_layout() -> None:
         """)
 
 
-def test_array_of_tables_inside_an_inline_value_is_rejected() -> None:
-    with pytest.raises(TOMLError, match="array-of-tables inside an inline table"):
-        tomlrt.Document({"a": [AoT([{"k": 1}])]})
-
-
-def test_section_table_inside_an_inline_value_is_rejected() -> None:
-    with pytest.raises(TOMLError, match="section-style table inside an inline"):
-        tomlrt.Document({"a": [1, Table.section({"x": 1})]})
-    with pytest.raises(TOMLError, match="section-style table inside an inline"):
-        tomlrt.Document({"a": Table.inline({"b": Table.section({"x": 1})})})
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        (
+            Table.inline({"b": [1, AoT()]}),
+            "array-of-tables inside an inline array",
+        ),
+        (
+            Table.inline({"b": [1, Table.section()]}),
+            "section-style table inside an inline array",
+        ),
+        (
+            [Table.inline({"": AoT()})],
+            "array-of-tables inside an inline table",
+        ),
+        (
+            [Table.inline({"": Table.section()})],
+            "section-style table inside an inline-style table",
+        ),
+    ],
+)
+def test_rejected_inline_value_names_its_immediate_host(
+    value: tomlrt.TomlInput, message: str
+) -> None:
+    for build in (Document, tomlrt.dumps):
+        with pytest.raises(TOMLError, match=message):
+            build({"a": value})
 
 
 def test_attached_view_inside_an_aot_entry_keeps_its_layout() -> None:
