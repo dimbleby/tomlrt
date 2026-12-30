@@ -79,10 +79,6 @@ from tomlrt._typecheck import (
     _validate_key,
     _validate_mapping,
 )
-from tomlrt._values import (
-    ArrayValue,
-    InlineTableValue,
-)
 from tomlrt._view import (
     View,
     _ViewBase,
@@ -106,7 +102,7 @@ if TYPE_CHECKING:
     from tomlrt._format import FormatOptions
     from tomlrt._slots import KVSlot, Slot, StructuralHeaderSlot
     from tomlrt._values import (
-        InlineTableEntry,
+        InlineTableValue,
         Scalar,
         Value,
     )
@@ -881,28 +877,7 @@ class Container(_ViewBase, dict[str, Any]):
             msg = f"{key!r} is not an inline table"
             raise TOMLError(msg)
         _check_inline_promotable(cur, key)
-        return self._promote_inline_entry(key, cur)
-
-    def _promote_inline_entry(self, key: str, cur: Container) -> Table:
-        """Promote already-checked inline table ``cur`` at ``key``."""
-        value = cur._value
-        assert isinstance(value, InlineTableValue)
-        entries = _layout_ops.prepare_promoted_inline_entries(value.items)
-        # Transfer the existing KV slot's leading + eol to the header.
-        saved_leading, saved_eol = _direct_kv_trivia(self, key)
-        _layout_ops.delete_key(self, key)
-        self[key] = Table.section()
-        result = dict.__getitem__(self, key)
-        assert isinstance(result, Table)
-        _layout_ops.populate_promoted_inline_entries(result, entries)
-        new_header = result._header  # noqa: SLF001
-        assert new_header is not None
-        _layout_ops.restore_promoted_leading(new_header, saved_leading)
-        new_header.eol = saved_eol
-        if "#" in saved_eol:
-            new_header.synthetic = False
-        _layout_ops._terminate_unless_tail(new_header, self._attached_doc)  # noqa: SLF001
-        return result
+        return _layout_ops.promote_inline(self, key, cur)
 
     def promote_array(self, key: str) -> AoT:
         """Convert an array-of-inline-tables at ``key`` into an AoT.
@@ -933,34 +908,7 @@ class Container(_ViewBase, dict[str, Any]):
                     f"comments that would be lost"
                 )
                 raise TOMLError(msg)
-        value = cur._value  # noqa: SLF001
-        assert isinstance(value, ArrayValue)
-        entries: list[list[tuple[InlineTableEntry, Value]]] = []
-        for item in value.items:
-            assert isinstance(item.value, InlineTableValue)
-            entries.append(
-                _layout_ops.prepare_promoted_inline_entries(item.value.items)
-            )
-        # Carry the original KV slot's leading/eol onto the promoted AoT.
-        saved_leading, saved_eol = _direct_kv_trivia(self, key)
-        _layout_ops.delete_key(self, key)
-        self[key] = AoT()
-        result = dict.__getitem__(self, key)
-        assert isinstance(result, AoT)
-        _layout_ops.insert_aot_entries(result, [{}] * len(entries))
-        for entry, body in zip(result, entries, strict=True):
-            _layout_ops.populate_promoted_inline_entries(entry, body)
-        # Apply saved leading to the first entry header and saved eol to
-        # the last entry's last slot.
-        first_header = result[0]._header  # noqa: SLF001
-        assert first_header is not None
-        _layout_ops.restore_promoted_leading(first_header, saved_leading)
-        last_slot = result[-1]._body_tail  # noqa: SLF001
-        assert last_slot is not None
-        if "#" in saved_eol:
-            eol = saved_eol.rstrip("\r\n")
-            _layout_ops._merge_comments(last_slot, ("", eol), ("", ""))  # noqa: SLF001
-        return result
+        return _layout_ops.promote_array(self, key, cur)
 
 
 def _reorder_dict_storage(c: Container, new_key_order: list[str]) -> None:
@@ -973,16 +921,6 @@ def _reorder_dict_storage(c: Container, new_key_order: list[str]) -> None:
     values = [(k, dict.__getitem__(c, k)) for k in new_key_order]
     dict.clear(c)
     dict.update(c, values)
-
-
-def _direct_kv_trivia(c: Container, key: str) -> tuple[str, str]:
-    """Return the direct-KV slot's leading/EOL trivia for ``key``.
-
-    Both fields are non-Optional on `KVSlot`, so the result is never
-    ``None`` in either component.
-    """
-    slot = c._bindings[key]  # noqa: SLF001
-    return slot.leading, slot.eol
 
 
 def _check_table_promotions(start: Container, parts: Sequence[str]) -> None:
@@ -1000,7 +938,7 @@ def _promote_tables(start: Container, parts: Sequence[str]) -> Container:
     cur = start
     for p in parts:
         nxt = dict.__getitem__(cur, p)
-        cur = cur._promote_inline_entry(p, nxt) if nxt._inline else nxt  # noqa: SLF001
+        cur = _layout_ops.promote_inline(cur, p, nxt) if nxt._inline else nxt  # noqa: SLF001
     return cur
 
 

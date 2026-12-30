@@ -252,6 +252,8 @@ them. Read roughly in this order:
   place, so that entries can be reordered without copying them.
   Inline replacements prepare their value before entering the replacement
   context, so conversion precedes deletion.
+  `Container` checks promotion preconditions; `_layout_ops` converts
+  inline entries to structural slots and transfers declaration trivia.
   Removal separates physical slot discovery (`owned_slots`) from logical
   traversal (`retarget_views`). Unlinking leaves the logical subtree intact:
   walk its views directly during transplantation, including inline descendants.

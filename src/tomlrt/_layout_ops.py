@@ -44,6 +44,7 @@ from tomlrt._trivia import (
 )
 from tomlrt._typecheck import _mapping_items
 from tomlrt._values import (
+    ArrayValue,
     EmptyAoTValue,
     InlineTableValue,
     make_keyparts,
@@ -67,7 +68,7 @@ if TYPE_CHECKING:
 
     from _typeshed import SupportsRichComparison
 
-    from tomlrt._array import AoT
+    from tomlrt._array import AoT, Array
     from tomlrt._container import Container, Document, Table, TomlInput
     from tomlrt._slots import Slot
     from tomlrt._values import InlineTableEntry, Value
@@ -870,21 +871,6 @@ def _keep_new_head_comments_attached(doc: Document, old_head: Slot | None) -> No
         head.leading = doc._newline + head.leading  # noqa: SLF001
 
 
-def restore_promoted_leading(header: StructuralHeaderSlot, saved: str) -> None:
-    """Reapply the leading trivia of the KV that became this section or AoT.
-
-    Keep it verbatim unless it would glue the new header to the line above:
-    in that case retain the installation's separator as well. This depends on
-    the header's final position, and is distinct from merging two declarations'
-    comment blocks on overwrite.
-    """
-    if header._prev is not None and not leading_has_blank_line(saved):  # noqa: SLF001
-        saved = header.leading + saved
-    header.leading = saved
-    if "#" in saved:
-        header.synthetic = False
-
-
 def _build_section_leading(doc: Document) -> str:
     """Trivia for a fresh section header.
 
@@ -1022,7 +1008,78 @@ def insert_aot_entries(
         _install_entry(aot, body, at + offset)
 
 
-def prepare_promoted_inline_entries(
+def promote_inline(parent: Container, key: str, cur: Container) -> Table:
+    """Promote already-checked inline table ``cur`` at ``key``."""
+    value = cur._value  # noqa: SLF001
+    assert isinstance(value, InlineTableValue)
+    entries = _prepare_promoted_inline_entries(value.items)
+    saved_leading, saved_eol = _remove_promoted_kv(parent, key)
+    parent[key] = _container.Table.section()
+    result = dict.__getitem__(parent, key)
+    assert isinstance(result, _container.Table)
+    _populate_promoted_inline_entries(result, entries)
+    new_header = result._header  # noqa: SLF001
+    assert new_header is not None
+    _restore_promoted_leading(new_header, saved_leading)
+    new_header.eol = saved_eol
+    if "#" in saved_eol:
+        new_header.synthetic = False
+    _terminate_unless_tail(new_header, parent._attached_doc)  # noqa: SLF001
+    return result
+
+
+def promote_array(parent: Container, key: str, cur: Array) -> AoT:
+    """Promote a checked array of inline tables to structural entries."""
+    value = cur._value  # noqa: SLF001
+    assert isinstance(value, ArrayValue)
+    entries: list[list[tuple[InlineTableEntry, Value]]] = []
+    for item in value.items:
+        assert isinstance(item.value, InlineTableValue)
+        entries.append(_prepare_promoted_inline_entries(item.value.items))
+    saved_leading, saved_eol = _remove_promoted_kv(parent, key)
+    parent[key] = _array.AoT()
+    result = dict.__getitem__(parent, key)
+    assert isinstance(result, _array.AoT)
+    insert_aot_entries(result, [{}] * len(entries))
+    for entry, body in zip(result, entries, strict=True):
+        _populate_promoted_inline_entries(entry, body)
+    # Apply saved leading to the first entry header and saved eol to
+    # the last entry's last slot.
+    first_header = result[0]._header  # noqa: SLF001
+    assert first_header is not None
+    _restore_promoted_leading(first_header, saved_leading)
+    last_slot = result[-1]._body_tail  # noqa: SLF001
+    assert last_slot is not None
+    if "#" in saved_eol:
+        eol = saved_eol.rstrip("\r\n")
+        _merge_comments(last_slot, ("", eol), ("", ""))
+    return result
+
+
+def _remove_promoted_kv(parent: Container, key: str) -> tuple[str, str]:
+    """Save the declaration trivia before unlinking the inline value."""
+    slot = parent._bindings[key]  # noqa: SLF001
+    trivia = slot.leading, slot.eol
+    delete_key(parent, key)
+    return trivia
+
+
+def _restore_promoted_leading(header: StructuralHeaderSlot, saved: str) -> None:
+    """Reapply the leading trivia of the KV that became this section or AoT.
+
+    Keep it verbatim unless it would glue the new header to the line above:
+    in that case retain the installation's separator as well. This depends on
+    the header's final position, and is distinct from merging two declarations'
+    comment blocks on overwrite.
+    """
+    if header._prev is not None and not leading_has_blank_line(saved):  # noqa: SLF001
+        saved = header.leading + saved
+    header.leading = saved
+    if "#" in saved:
+        header.synthetic = False
+
+
+def _prepare_promoted_inline_entries(
     entries: Sequence[InlineTableEntry],
 ) -> list[tuple[InlineTableEntry, Value]]:
     """Capture inline entries for section-side installation.
@@ -1033,7 +1090,7 @@ def prepare_promoted_inline_entries(
     return [(entry, entry.value.clone()) for entry in entries]
 
 
-def populate_promoted_inline_entries(
+def _populate_promoted_inline_entries(
     target: Container,
     entries: Sequence[tuple[InlineTableEntry, Value]],
 ) -> None:
@@ -1766,6 +1823,8 @@ __all__ = [
     "attach_section_at",
     "delete_key",
     "install_layout",
+    "promote_array",
+    "promote_inline",
     "renormalise_aot_order",
     "replacing",
     "sort_container",
