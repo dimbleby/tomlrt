@@ -466,17 +466,6 @@ def _dotted_anchor(sibling: Slot, prefix: tuple[str, ...]) -> Slot:
     return anchor
 
 
-def append_synth_kv(
-    c: Container,
-    key: str,
-    v: TomlInput,
-) -> None:
-    """Append ``key = v`` to ``c`` as a freshly synthesised KV line."""
-    cst, dec = c._synth_local_value(key, v)  # noqa: SLF001
-    append_direct_kv(c, key, cst)
-    dict.__setitem__(c, key, dec)
-
-
 def _last_body_kv(c: Container) -> KVSlot | None:
     """``c``'s latest body-region KV, or ``None`` if its body holds none.
 
@@ -1735,7 +1724,6 @@ def sort_container(
 __all__ = [
     "add_aot_entry",
     "append_direct_kv",
-    "append_synth_kv",
     "assign_aot_entries",
     "attach_aot",
     "attach_section_at",

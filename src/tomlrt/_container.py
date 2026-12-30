@@ -569,23 +569,21 @@ class Container(_ViewBase, dict[str, Any]):
         self, key: str, value: TomlInput, place: _layout_ops.Place | None = None
     ) -> None:
         """Bind an absent ``key``, a structural value going in ``place`` if it can."""
-        node = scalar_node(value)
-        if node is not None:
-            # Deliberately not routed through `append_synth_kv`: that
-            # costs three extra call frames, measured at +6.5% on a
-            # scalar insert — the commonest mutation there is.
-            _layout_ops.append_direct_kv(self, key, node)
-            dict.__setitem__(self, key, value)
-        elif not is_structural(value):
-            _layout_ops.append_synth_kv(self, key, value)
-        elif value._layout_root is None and isinstance(value, Table):  # noqa: SLF001
-            _layout_ops.attach_section_at(self, (key,), value, place=place)
-        elif value._layout_root is None and isinstance(value, AoT) and value:  # noqa: SLF001
-            _layout_ops.attach_aot(self, key, value, place)
-        else:
-            _layout_ops.install_layout(
-                self, key, value, move=can_adopt(value), place=place
-            )
+        node: Value | None = scalar_node(value)
+        if node is None and is_structural(value):
+            if value._layout_root is None and isinstance(value, Table):  # noqa: SLF001
+                _layout_ops.attach_section_at(self, (key,), value, place=place)
+            elif value._layout_root is None and isinstance(value, AoT) and value:  # noqa: SLF001
+                _layout_ops.attach_aot(self, key, value, place)
+            else:
+                _layout_ops.install_layout(
+                    self, key, value, move=can_adopt(value), place=place
+                )
+            return
+        if node is None:
+            node, value = self._synth_local_value(key, value)
+        _layout_ops.append_direct_kv(self, key, node)
+        dict.__setitem__(self, key, value)
 
     def _replace_with_inline(self, key: str, value: TomlInput) -> None:
         """Prepare an inline value before replacing its current binding.
