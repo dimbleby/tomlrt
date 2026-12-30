@@ -21,7 +21,7 @@ If a change you are about to make could break that, stop and rethink.
 - **`uv`** is the only supported package/dependency manager. Do not
   introduce `pip`, `poetry`, `pipenv`, `tox`, `nox`, `setuptools`, or
   `requirements.txt`.
-- Build backend is **`hatchling`**.
+- Build backend is **`flit_core.buildapi`**.
 - Supported Python versions: **3.11 – 3.15**.
 
 ## Common commands
@@ -87,20 +87,30 @@ Python 3.11–3.15. `ty` is a second, independent type-checker (run via
   (enforced by ruff's isort `required-imports`).
 - Do not add comments that merely restate the code. Comment intent and
   invariants, not mechanics.
-- **Validate user input at user-facing boundaries; trust typed
-  signatures below them.** Public factories / mutators (`loads`,
-  `Document(data=…)`, `Table.section`, `Table.inline`, `AoT.__init__`
-  / `append` / `insert` / `__setitem__` / `add`,
-  `Container.__setitem__`) each call `_validate_key` /
-  `_validate_mapping` exactly once. Helpers below the API boundary
-  (`_make_unattached_entry`, `_populate_unattached`, …) trust their
-  signatures. Don't re-validate in the middle of a chain.
+- **Validate at the API boundary; trust validated inputs below it.**
+  Detached table and AoT factories check mapping shape and keys, but
+  can hold raw values until materialisation. Edits check that values
+  are representable in their destination before disturbing existing
+  bindings. `AoT._prepare_entries` checks every entry's mapping shape
+  before checking any entry's contents. Document synthesis validates
+  as it plans. Don't repeat these checks in storage helpers such as
+  `_make_unattached_entry` or `_populate_unattached`.
 
 ## Architecture (in `src/tomlrt/`)
 
-The codebase is layered: **physical slot stream** at the bottom,
-**logical dict/list views** on top, **mutation primitives** between
-them. Read roughly in this order:
+Distinguish three questions when deciding where code belongs:
+
+- **Who owns this view?** `_view` follows logical hosts and children.
+- **Which source text represents it?** `_layout` discovers section slots;
+  `_inline_ops` resolves inline entries. A subtree need not be contiguous.
+- **Where can it go?** `_layout_ops` places slots in a live document;
+  `_comma_ops` splices items inside an inline value.
+
+Keep `_view`, `_input`, `_layout` and `_inline_ops` independent of the
+concrete view classes at runtime. `_build` and `_synth` construct views
+and slot runs without importing `_layout_ops`. If construction and
+editing need the same operation, put it with the representation it
+maintains rather than making construction go through live edits.
 
 ### Foundation
 
@@ -111,29 +121,30 @@ them. Read roughly in this order:
   reads and writes through, or `None` when detached) and `_inline`
   (whether the view is an inline value), plus the `_view_children`
   hook for descent and the `is_inline_value` and
-  `is_structural` predicates over `_inline`. Use `is_section` and
-  `is_aot` on arbitrary inputs; only a known structural view can be
-  distinguished by `dict` versus `list` alone. It also owns the copy
+  `is_structural` predicates over `_inline`. Use `is_container`,
+  `is_section` and `is_aot` on arbitrary inputs. A `dict` or `list`
+  check alone distinguishes sections from AoTs only after narrowing
+  to structural views. Keep these hot traversal predicates flat.
+  `_ViewBase` also owns the copy
   protocol. `__copy__` copies every nested view but shares scalars;
   `__deepcopy__` then copies those too. The `__copy__` stub makes a
   subclass that forgets to implement it raise rather than silently fall
   back to `dict` / `list` copying, which would drag the whole source
-  document along. It imports nothing, so a
-  traversal can recognise and walk a view without a deferred import of
-  the three concrete classes. `contains`, `retarget_views`,
+  document along. `contains`, `retarget_views`,
   `reset_displaced_views` and `can_adopt` operate on logical ownership
   independently of the slot stream.
 - **`_paths.py`** — key-path argument parsing and validation
   (the `t["a", "b"]` / `t[("a", "b")]` shapes used by the public
   API).
-- **`_typecheck.py`** — runtime type-checks for user-supplied keys
-  and mappings (`_validate_key`, `_validate_mapping`). Pure helpers
-  with no dependency on the
-  container / array layers, so any module that accepts user-supplied
-  data at a public boundary can import them without participating
-  in the circular-import graph that `_container` / `_array` form
-  among themselves. Distinct from `_validator.py` (parse-time
-  semantic validator) — this module is API-boundary plumbing.
+- **`_typecheck.py`** — shallow checks for Python inputs. `_require_mapping`
+  checks shape; `_validate_mapping` also checks keys with `_validate_key`.
+  `_mapping_items` supplies unique keys in first-occurrence order.
+- **`_input.py`** — `validate_input` and `validate_mapping_items` check
+  values recursively for inline or structural contexts. Materialised
+  views have already been validated; factories still need descent.
+- **`_list_ops.py`** — shared slice replacement helpers for `Array` and
+  `AoT`. `replacement_indices` skips identity-preserving pairs;
+  `replace_range` writes to list storage at already-normalised indices.
 - **`_trivia.py`** — trivia is verbatim source text (whitespace,
   newlines, comments) held in a plain `str`; this module is the pure
   string helpers over it. No dependencies.
@@ -205,8 +216,8 @@ them. Read roughly in this order:
   `has_dotted_kvs` identifies dotted declarations in headerless tables,
   and each new AoT entry opens a fresh scope. Only a forbidden dotted
   prefix needs a suffix lookup to preserve terminal-conflict diagnostic
-  precedence. Separate from `_typecheck.py`, which is the runtime
-  input-validation layer for the public mutation API.
+  precedence. These are TOML declaration rules, not the Python input
+  checks in `_typecheck` and `_input`.
 
 ### Logical view construction & mutation
 
@@ -225,15 +236,14 @@ them. Read roughly in this order:
 - **`_inline_synth.py`** — `build_value` validates and builds syntax alone
   for document planning. `build_live_value` takes validated edit inputs
   and builds both syntax and live views, preserving adoptable identities.
-- **`_input.py`** — recursive validation for inline and structural
-  contexts. Uses the shared view contract, not the concrete classes.
 - **`_copy.py`** — snapshotting, copying and exporting shared by mapping
   and sequence views. Distinguish raw inputs, which may share children,
   from materialized views, which own their descendants.
 - **`_layout.py`** — discover hosts, headers, dotted keys, owned slots
   and formatting scopes. Clone, split and rebase subtree runs without
-  placing them in a live document. Neither this module nor `_inline_ops`
-  imports the concrete view classes at runtime.
+  placing them in a live document. `extract_subtree_slots` turns a
+  section into a standalone document run, promoting its own header
+  comments to opening trivia and leaving the source untouched.
 - **`_layout_ops.py`** — section-side mutation primitives: insert
   / delete / sort on the doc-stream linked list; `_bindings` and
   `_body_tail` bookkeeping; KV / section / AoT-entry append; subtree
@@ -279,22 +289,14 @@ them. Read roughly in this order:
     headed child in key order. Key order need not match file order, so it
     then passes the parent's blocks that directly follow; those beyond a
     foreign block are not sought. A new dotted key is placed likewise.
-- **`_inline_ops.py`** — inline-table mutation primitives. Inline
-  tables are decoupled from the doc-stream linked list: a top-
-  level inline table is one `KVSlot` whose `value` is an
-  `InlineTableValue`, and mutation operates on
-  `InlineTableValue.items` directly. Thin orchestration only —
-  every structural splice / reorder / boundary fix-up is delegated
-  to `_comma_ops` so inline-array and inline-table mutation share
-  one canonical implementation; this module just resolves the
-  outermost inline-table for a dotted key, files / unfiles the
-  matching `InlineTableEntry`, and forwards to `splice_in` /
-  `splice_out_entries` / `reorder_owned`. Dotted-prefix removal resolves the
-  logical subtree's indexed entries without scanning unrelated siblings.
-  Also exposes the inline-table
-  multi-line control (`set_inline_multiline` / `ensure_inline_multiline`)
-  backing `Table.multiline` / `Table.set_multiline`, delegating the
-  actual expand / collapse to `_format.set_comma_value_multiline`.
+- **`_inline_ops.py`** — resolve dotted keys against the outermost
+  `InlineTableValue` and select the entries to edit. The value maintains
+  its index; `_comma_ops` handles splicing, reordering and gap repair.
+  `detached_inline_value` clones an array or inline root, extracts just
+  the indexed entries of a dotted navigator, or returns `None` for a
+  factory with no layout yet. `set_inline_multiline` and
+  `ensure_inline_multiline` delegate expansion and collapse to
+  `_format.set_comma_value_multiline`.
 - **`_comma_ops.py`** — structural mutation primitives shared by
   inline arrays (`Array`) and inline tables (`_inline_ops`).
   `Gap` splits one gap, losslessly, into the left item's row (`head`),
@@ -338,13 +340,16 @@ them. Read roughly in this order:
   `_header`, `_body_tail`) stay explicit at the call site so the
   table's kind is visible. `_doc_newline` is the canonical "newline of
   the owning document, or `\n` if detached" accessor — prefer it over
-  reaching into `_layout_root._newline`. Public `Mapping` /
-  `MutableMapping` API; mutation is delegated to `_layout_ops` /
-  `_inline_ops` (which in turn delegates to `_comma_ops` for
-  inline-value structural fix-ups).
+  reaching into `_layout_root._newline`. For a new section-side KV,
+  `Container._insert_new` prepares the scalar node or synthesises the
+  inline value and its view. Both paths call `_layout_ops.append_direct_kv`
+  to place the slot before publishing the value in dict storage.
+  Structural children use the section or AoT installers instead.
 - **`_array.py`** — `Array(list)` (inline arrays) and
   `AoT(list[Table])` (array-of-tables) views. Inline-array structural
-  mutation is forwarded to `_comma_ops`.
+  mutation is forwarded to `_comma_ops`. `AoT._wire(parent, name)`
+  binds the AoT to its host and document without touching slots.
+  Attached entry edits go through `_layout_ops`.
 - **`_comment_text.py`** — the comment *text format*: encode / decode
   (`_encode_comment`, `_decode_comment`), user-input validation
   (`_validate_comment_str`, `_validate_comment_seq`), and the leading
