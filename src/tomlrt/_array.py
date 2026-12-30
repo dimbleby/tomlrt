@@ -584,6 +584,12 @@ class AoT(_ViewBase, list["Table"]):
             e = _validate_mapping(entry, label="AoT entry")
             list.append(self, _make_unattached_entry(e))
 
+    def _wire(self, parent: Container, name: str) -> None:
+        """Wire an AoT to its host without creating or changing its slots."""
+        self._layout_root = parent._layout_root  # noqa: SLF001
+        self._name = name
+        self._host = parent
+
     @property
     def _path(self) -> tuple[str, ...]:
         assert self._host is not None

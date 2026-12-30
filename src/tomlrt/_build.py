@@ -13,10 +13,6 @@ from tomlrt._array import AoT, Array
 from tomlrt._comment_text import _split_preamble
 from tomlrt._container import Container, Table, _reorder_dict_storage
 from tomlrt._layout import extract_subtree_slots, owned_slots
-from tomlrt._layout_ops import (
-    _advance_body_tail,
-    _bind_aot,
-)
 from tomlrt._slots import KVSlot, StructuralHeaderSlot, stitch_run
 from tomlrt._validator import (
     check_header,
@@ -104,7 +100,7 @@ def _apply_header(
     else:
         if existing is None:
             existing = AoT()
-            _bind_aot(parent, name, existing)
+            existing._wire(parent, name)  # noqa: SLF001
             dict.__setitem__(parent, name, existing)
         assert isinstance(existing, AoT)
         table = _make_table(existing, name)
@@ -179,7 +175,7 @@ def _apply_kv(
         assert name not in target
         decoded = _decode_value(slot.value, target._layout_root, target, name)  # noqa: SLF001
         # A copy can land above keys that its host already has.
-        _advance_body_tail(host, slot)
+        host._advance_body_tail(slot)  # noqa: SLF001
     target._bindings[name] = slot  # noqa: SLF001
     dict.__setitem__(target, name, decoded)
 
@@ -227,7 +223,7 @@ def _decode_value(
             assert not host._inline  # noqa: SLF001
             assert name is not None
             aot = AoT()
-            _bind_aot(host, name, aot)
+            aot._wire(host, name)  # noqa: SLF001
             return aot
         arr = Array._view(value, layout_root, name, host)  # noqa: SLF001
         for item in value.items:

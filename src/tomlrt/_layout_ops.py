@@ -181,13 +181,6 @@ def _in_direct_body(parent: Container, after: Slot | None) -> bool:
     return host_header._order < after._order <= tail._order  # noqa: SLF001
 
 
-def _advance_body_tail(host: Container, slot: KVSlot) -> None:
-    """Advance ``host._body_tail`` when ``slot`` sits past it."""
-    tail = host._body_tail  # noqa: SLF001
-    if tail is None or tail._order < slot._order:  # noqa: SLF001
-        host._body_tail = slot  # noqa: SLF001
-
-
 def _repair_body_tail_on_unlink(host: Container, slot: KVSlot) -> None:
     """Update ``host._body_tail`` in O(1) when ``slot`` is unlinked."""
     if host._body_tail is not slot:  # noqa: SLF001
@@ -378,7 +371,7 @@ def append_kv(
     )
     _splice_body((slot,), after, doc)
     leaf_parent._bindings[key_path[-1]] = slot  # noqa: SLF001
-    _advance_body_tail(host, slot)
+    host._advance_body_tail(slot)  # noqa: SLF001
 
 
 def _dotted_anchor(sibling: Slot, prefix: tuple[str, ...]) -> Slot:
@@ -854,7 +847,7 @@ def attach_aot(
     """Bind a populated factory under a new ``key``, laying out its entries."""
     bodies = list(aot)
     list.clear(aot)
-    _bind_aot(parent, key, aot)
+    aot._wire(parent, key)  # noqa: SLF001
     dict.__setitem__(parent, key, aot)
     _install_entry(aot, bodies[0], 0, place=place)
     insert_aot_entries(aot, bodies[1:])
@@ -873,13 +866,6 @@ def _fill(
             if tail is not None and tail.key_path == (key,):
                 tail.leading = strip_trailing_ws(tail.leading) + body_indent
                 body_indent = None
-
-
-def _bind_aot(parent: Container, key: str, aot: AoT) -> None:
-    """Wire an AoT to its host without creating or changing its slots."""
-    aot._layout_root = parent._layout_root  # noqa: SLF001
-    aot._name = key  # noqa: SLF001
-    aot._host = parent  # noqa: SLF001
 
 
 def _materialise_empty_aot(aot: AoT, place: Place | None = None) -> None:
@@ -1096,7 +1082,7 @@ def install_layout(
     if isinstance(source, _array.AoT) and not source:
         if not move:
             source = _array.AoT()
-        _bind_aot(parent, key, source)
+        source._wire(parent, key)  # noqa: SLF001
         _materialise_empty_aot(source, place)
         dict.__setitem__(parent, key, source)
         return
@@ -1176,7 +1162,7 @@ def _splice_implicit_run(
         if after is None:
             retarget_separator(body[0], "")
         _splice_body(body, after, doc)
-        _advance_body_tail(host, body[-1])
+        host._advance_body_tail(body[-1])  # noqa: SLF001
     if blocks:
         if slots[0] is blocks[0]:
             retarget_separator(blocks[0], _layout.section_leading(doc))

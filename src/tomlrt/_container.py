@@ -364,6 +364,12 @@ class Container(_ViewBase, dict[str, Any]):
         self._host = parent
         self._name = name or ""
 
+    def _advance_body_tail(self, slot: KVSlot) -> None:
+        """Advance ``self._body_tail`` when ``slot`` sits past it."""
+        tail = self._body_tail
+        if tail is None or tail._order < slot._order:  # noqa: SLF001
+            self._body_tail = slot
+
     # ------------------------------------------------------------------
     # Typed accessors
     # ------------------------------------------------------------------
