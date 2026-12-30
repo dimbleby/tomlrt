@@ -107,7 +107,7 @@ def bind_new(
         if value._layout_root is None and isinstance(value, _container.Table):  # noqa: SLF001
             attach_section_at(parent, (key,), value, place=place)
         elif value._layout_root is None and isinstance(value, _array.AoT) and value:  # noqa: SLF001
-            attach_aot(parent, key, value, place)
+            attach_aot(parent, key, value, list(value), place)
         else:
             install_layout(parent, key, value, move=can_adopt(value), place=place)
         return
@@ -1043,10 +1043,13 @@ def _fill(
 
 
 def attach_aot(
-    parent: Container, key: str, aot: AoT, place: Place | None = None
+    parent: Container,
+    key: str,
+    aot: AoT,
+    bodies: Sequence[Mapping[str, TomlInput]],
+    place: Place | None = None,
 ) -> None:
-    """Bind a populated factory under a new ``key``, laying out its entries."""
-    bodies = list(aot)
+    """Bind an AoT and install its nonempty sequence of pending bodies."""
     list.clear(aot)
     aot._wire(parent, key)  # noqa: SLF001
     dict.__setitem__(parent, key, aot)
@@ -1386,8 +1389,7 @@ def promote_array(parent: Container, key: str, cur: Array) -> AoT:
         entries.append(_prepare_promoted_inline_entries(item.value.items))
     saved_leading, saved_eol = _remove_promoted_kv(parent, key)
     result = _array.AoT()
-    bind_new(parent, key, result)
-    insert_aot_entries(result, [{}] * len(entries))
+    attach_aot(parent, key, result, [{}] * len(entries))
     for entry, body in zip(result, entries, strict=True):
         _populate_promoted_inline_entries(entry, body)
     # Apply saved leading to the first entry header and saved eol to
