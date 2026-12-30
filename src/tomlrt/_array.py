@@ -12,7 +12,7 @@ if sys.version_info >= (3, 12):
 else:  # pragma: no cover -- backport for Python < 3.12
     from typing_extensions import override
 
-from tomlrt import _container, _layout, _layout_ops
+from tomlrt import _container, _layout, _layout_ops, _reorder
 from tomlrt._array_comments import _ArrayAdapter
 from tomlrt._comma_comments import (
     CommaEolView,
@@ -752,7 +752,7 @@ class AoT(_ViewBase, list["Table"]):
         if self._layout_root is None:
             list.reverse(self)
             return
-        _layout_ops.renormalise_aot_order(self, list(reversed(self)))
+        _reorder.renormalise_aot_order(self, list(reversed(self)))
 
     # Tables have no natural ordering, so unlike list.sort this API
     # deliberately requires a key.
@@ -766,7 +766,7 @@ class AoT(_ViewBase, list["Table"]):
         if self._layout_root is None:
             list.sort(self, key=key, reverse=reverse)
             return
-        _layout_ops.renormalise_aot_order(self, sorted(self, key=key, reverse=reverse))
+        _reorder.renormalise_aot_order(self, sorted(self, key=key, reverse=reverse))
 
     # Accept mappings as entries, matching append/extend rather than
     # exposing the narrower list[Table] storage type.

@@ -103,10 +103,11 @@ Distinguish three questions when deciding where code belongs:
 - **Who owns this view?** `_view` follows logical hosts and children.
 - **Which source text represents it?** `_layout` discovers section slots;
   `_inline_ops` resolves inline entries. A subtree need not be contiguous.
-- **Where can it go?** `_layout_ops` places slots in a live document;
-  `_comma_ops` splices items inside an inline value.
+- **Where can it go?** `_layout_ops` places slots in a live document,
+  `_reorder` permutes existing blocks, and `_comma_ops` splices items
+  inside an inline value.
 
-Keep `_view`, `_input`, `_layout` and `_inline_ops` independent of the
+Keep `_view`, `_input`, `_layout`, `_reorder` and `_inline_ops` independent of the
 concrete view classes at runtime. `_build` and `_synth` construct views
 and slot runs without importing `_layout_ops`. If construction and
 editing need the same operation, put it with the representation it
@@ -245,7 +246,7 @@ maintains rather than making construction go through live edits.
   section into a standalone document run, promoting its own header
   comments to opening trivia and leaving the source untouched.
 - **`_layout_ops.py`** — section-side mutation primitives: insert
-  / delete / sort on the doc-stream linked list; `_bindings` and
+  / delete on the doc-stream linked list; `_bindings` and
   `_body_tail` bookkeeping; KV / section / AoT-entry append; subtree
   rehome. `bind_new` installs prepared values for new keys, replacements,
   section bodies and promotions without re-entering public assignment.
@@ -283,15 +284,16 @@ maintains rather than making construction go through live edits.
   - **Implicit containers (`IMPLICIT_SECTION`)** store nothing about their
     layout. `_iter_dotted_kvs` finds the dotted keys that spell one, in an
     enclosing body, by descending through its headerless children.
-  - **Container sorting is region-local** and keeps leaf / dotted-KV
-    blocks before structural section / AoT blocks so re-parsing cannot
-    change ownership. `key` / `reverse` apply within those partitions.
-    Group owned slots by child key in physical insertion order. Within each
-    partition, mixed keys exchange positional separators only with other mixed keys.
   - **Child header placement (`_child_header_anchor`)** descends to the last
     headed child in key order. Key order need not match file order, so it
     then passes the parent's blocks that directly follow; those beyond a
     foreign block are not sought. A new dotted key is placed likewise.
+- **`_reorder.py`** — reorder existing structural blocks. AoT entries
+  exchange positions without moving intervening foreign blocks. Container
+  sorting keeps leaf / dotted-KV blocks before section / AoT blocks so
+  re-parsing cannot change ownership. `key` / `reverse` apply within
+  partitions; mixed keys exchange separators only with other mixed keys.
+  Both operations use `_slots.link_run_between` and `terminate_unless_tail`.
 - **`_inline_ops.py`** — resolve dotted keys against the outermost
   `InlineTableValue` and select the entries to edit. The value maintains
   its index; `_comma_ops` handles splicing, reordering and gap repair.
@@ -350,7 +352,8 @@ maintains rather than making construction go through live edits.
   `AoT(list[Table])` (array-of-tables) views. Inline-array structural
   mutation is forwarded to `_comma_ops`. `AoT._wire(parent, name)`
   binds the AoT to its host and document without touching slots.
-  Attached entry edits go through `_layout_ops`.
+  Attached entry edits go through `_layout_ops`; sort and reverse use
+  `_reorder`.
 - **`_comment_text.py`** — the comment *text format*: encode / decode
   (`_encode_comment`, `_decode_comment`), user-input validation
   (`_validate_comment_str`, `_validate_comment_seq`), and the leading
@@ -432,7 +435,7 @@ wrong.
   gap before moving items, then writes each once.
 - **Slot-stream linked list** is the single source of physical
   ordering. Post-parse splices go through `stitch_run` (via
-  `_link_run_between`, which updates the document's head and tail),
+  `_slots.link_run_between`, which updates the document's head and tail),
   updating `_prev` / `_next` and stamping order keys; the parser
   streams initial slots directly in source order. Never rebuild the list.
 - **`Slot._order` is a doc-stream order key**, strictly increasing
