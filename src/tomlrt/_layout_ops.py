@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import bisect
 import contextlib
+import itertools
 import operator
 from typing import TYPE_CHECKING
 
@@ -948,7 +949,7 @@ def _splice_implicit_run(
     return body + blocks
 
 
-def _build_cloned_views(root: Container, slots: list[Slot]) -> None:
+def _build_cloned_views(root: Container, slots: Iterable[Slot]) -> None:
     """Build cloned views over already-linked ``slots`` beneath ``root``."""
     from tomlrt._build import _build_containers  # noqa: PLC0415
 
@@ -1037,8 +1038,7 @@ def attach_aot(
     list.clear(aot)
     aot._wire(parent, key)  # noqa: SLF001
     dict.__setitem__(parent, key, aot)
-    _install_entry(aot, bodies[0], 0, place=place)
-    insert_aot_entries(aot, bodies[1:])
+    insert_aot_entries(aot, bodies, place=place)
 
 
 def _materialise_empty_aot(aot: AoT, place: Place | None = None) -> None:
@@ -1057,50 +1057,9 @@ def _materialise_empty_aot(aot: AoT, place: Place | None = None) -> None:
     append_direct_kv(parent, key, EmptyAoTValue(), place=place)
 
 
-def _empty_aot_placeholder_slot(aot: AoT) -> KVSlot | None:
-    """Return the ``key = []`` placeholder backing an empty AoT, if any.
-
-    An empty AoT's only physical presence is one ``KVSlot`` whose value is an empty
-    ``EmptyAoTValue``. Returns ``None`` before a fresh AoT has received
-    its first entry or placeholder.
-    """
-    assert not list.__len__(aot)
-    parent = aot._host  # noqa: SLF001
-    assert parent is not None
-    key = aot._name  # noqa: SLF001
-    slot = parent._bindings.get(key)  # noqa: SLF001
-    if slot is None:
-        return None
-    assert isinstance(slot.value, EmptyAoTValue), (
-        "empty AoT key must be bound to an array placeholder"
-    )
-    return slot
-
-
-def _consume_first_entry_placeholder(aot: AoT, ordinal: int) -> None:
-    """Drop the ``key = []`` placeholder before the AoT's first entry lands."""
-    if ordinal != 0:
-        return
-    slot = _empty_aot_placeholder_slot(aot)
-    if slot is None:
-        return
-    doc = aot._attached_doc  # noqa: SLF001
-    parent = aot._host  # noqa: SLF001
-    assert parent is not None
-    _unlink_direct_kv(parent, aot._name, slot, doc)  # noqa: SLF001
-
-
 # ---------------------------------------------------------------------------
 # Arrays of tables: entry insertion, removal and replacement
 # ---------------------------------------------------------------------------
-
-
-def add_aot_entry(
-    aot: AoT, body: Mapping[str, TomlInput], *, index: int | None = None
-) -> Table:
-    """Insert one entry and return it."""
-    insert_aot_entries(aot, (body,), index=index)
-    return aot[-1 if index is None else index]
 
 
 def insert_aot_entries(
@@ -1108,14 +1067,15 @@ def insert_aot_entries(
     bodies: Sequence[Mapping[str, TomlInput]],
     *,
     index: int | None = None,
+    place: Place | None = None,
 ) -> None:
-    """Insert entries, in order, from ``index`` or at the end."""
+    """Publish entries in order: later inputs can refer to earlier entries."""
     at = len(aot) if index is None else index
-    for offset, body in enumerate(bodies):
-        _install_entry(aot, body, at + offset)
+    for i, body in enumerate(bodies, at):
+        install_entry(aot, body, i, place=place)
 
 
-def _install_entry(
+def install_entry(
     aot: AoT,
     body: Mapping[str, TomlInput],
     index: int,
@@ -1123,7 +1083,7 @@ def _install_entry(
     header: StructuralHeaderSlot | None = None,
     body_indent: str | None = None,
     place: Place | None = None,
-) -> None:
+) -> Table:
     """Make ``body`` the entry at ``index``.
 
     A free section table becomes the entry. Any other body is copied,
@@ -1133,7 +1093,7 @@ def _install_entry(
     doc = aot._attached_doc  # noqa: SLF001
     parent = aot._host  # noqa: SLF001
     assert parent is not None
-    path = (*parent._path, aot._name)  # noqa: SLF001
+    path = aot._path  # noqa: SLF001
     section = body if is_section(body) else None
     free = section is not None and can_adopt(section)
     table = section if free else _container.Table()
@@ -1158,54 +1118,58 @@ def _install_entry(
             nl=doc._newline,  # noqa: SLF001
         )
     if header is not None:
+        _splice_block_after([*own_body, *blocks], header, doc)
         list.__setitem__(aot, index, table)
     else:
-        header = own_header
-        if header is None or header.synthetic:
-            header = synthetic_header(
-                path,
-                _aot_header_indent(aot, index),
-                doc._newline,  # noqa: SLF001
-                opens_entry=True,
-            )
-        header.is_aot = True
-        _insert_entry_header(aot, header, index, place)
+        # Capture the source before removing an empty placeholder: unlinking
+        # the first line can change the source's leading separator.
+        if not aot and (slot := parent._bindings.get(aot._name)) is not None:  # noqa: SLF001
+            assert isinstance(slot.value, EmptyAoTValue)
+            _unlink_direct_kv(parent, aot._name, slot, doc)  # noqa: SLF001
+        header, after = _entry_position(aot, index, own_header, path, place)
+        _splice_block_after([header, *own_body, *blocks], after, doc)
         list.insert(aot, index, table)
     table._wire(layout_root=doc, parent=aot, name=aot._name)  # noqa: SLF001
     _bind_own_header(table, header)
-    slots = [*own_body, *blocks]
-    _splice_block_after(slots, header, doc)
     if own_body:
         table._body_tail = own_body[-1]  # noqa: SLF001
-    if slots and not free:
-        _build_cloned_views(table, slots)
+    if not free and (own_body or blocks):
+        _build_cloned_views(table, itertools.chain(own_body, blocks))
     _maybe_demote_synthetic_empty_header(parent)
     _fill(table, items, body_indent)
+    return table
 
 
-def _insert_entry_header(
-    aot: AoT, header: StructuralHeaderSlot, index: int, place: Place | None
-) -> None:
-    """Splice a new entry's header at its logical position.
+def _entry_position(
+    aot: AoT,
+    index: int,
+    header: StructuralHeaderSlot | None,
+    path: tuple[str, ...],
+    place: Place | None,
+) -> tuple[StructuralHeaderSlot, Slot | None]:
+    """Choose an entry's header and surviving predecessor.
 
     The first entry takes the destination's section spacing. Later
     entries and positional insertions use their local AoT seam.
     """
     doc = aot._attached_doc  # noqa: SLF001
     length = list.__len__(aot)
-    _consume_first_entry_placeholder(aot, length)
+    peer = aot[min(index, length - 1)]._header if length else None  # noqa: SLF001
+    if header is None or header.synthetic:
+        indent = trailing_ws(peer.leading) if peer is not None else ""
+        header = synthetic_header(path, indent, doc._newline, opens_entry=True)  # noqa: SLF001
+    header.is_aot = True
     if index < length:
-        target = aot[index]._header  # noqa: SLF001
-        assert target is not None
-        header.leading = leading_at(header, target)
+        assert peer is not None
+        header.leading = leading_at(header, peer)
         if index == 0:
-            retarget_separator(target, _aot_separator(aot, doc))
-        predecessor = target._prev  # noqa: SLF001
+            retarget_separator(peer, _aot_separator(aot, doc))
+        predecessor = peer._prev  # noqa: SLF001
     else:
         separator = _aot_separator(aot, doc) if length else _layout.section_leading(doc)
         retarget_separator(header, separator)
         predecessor = _aot_append_anchor(aot, place)
-    _splice_block_after([header], predecessor, doc)
+    return header, predecessor
 
 
 def _aot_append_anchor(aot: AoT, place: Place | None) -> Slot | None:
@@ -1231,15 +1195,6 @@ def _aot_separator(aot: AoT, doc: Document) -> str:
     header = aot[-1]._header  # noqa: SLF001
     assert header is not None
     return _peer_separator(header.leading, doc)
-
-
-def _aot_header_indent(aot: AoT, index: int) -> str:
-    """Borrow column indentation from the insertion target, or the last entry."""
-    if not list.__len__(aot):
-        return ""
-    header = aot[min(index, len(aot) - 1)]._header  # noqa: SLF001
-    assert header is not None
-    return trailing_ws(header.leading)
 
 
 def remove_aot_entries(aot: AoT, selection: slice) -> list[Table]:
@@ -1295,7 +1250,7 @@ def assign_aot_entries(
         if not aot:
             _materialise_empty_aot(aot)
     for (offset, index), body_indent in zip(changed, indents, strict=True):
-        _install_entry(
+        install_entry(
             aot,
             bodies[offset],
             index,

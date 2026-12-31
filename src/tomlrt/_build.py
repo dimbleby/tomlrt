@@ -27,13 +27,15 @@ from tomlrt._values import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from tomlrt._container import DecodedValue, Document
     from tomlrt._slots import Slot
     from tomlrt._validator import ErrorBuilder
     from tomlrt._values import Value
 
 
-def _build_containers(root: Container, slots: list[Slot]) -> None:
+def _build_containers(root: Container, slots: Iterable[Slot]) -> None:
     """Walk ``slots`` and populate ``root`` and its descendants.
 
     The run is already linked, and its paths are known to be valid.

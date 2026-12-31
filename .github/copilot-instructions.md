@@ -266,7 +266,7 @@ maintains rather than making construction go through live edits.
   a `key = []` placeholder or parent promotion. First entries use the same
   local, scope-safe child anchor as section children; only genuinely empty
   AoTs materialise a placeholder.
-  `_install_entry` is the one way in for an AoT entry, whether it is moved,
+  `install_entry` is the one way in for an AoT entry, whether it is moved,
   copied or built, appended, inserted or replacing another. Slice assignment
   detaches every departing entry first, leaving a vacant header in each
   place, so that entries can be reordered without copying them.

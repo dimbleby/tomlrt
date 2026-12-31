@@ -1304,6 +1304,23 @@ def test_aot_entry_view_identity_preserved_through_attach() -> None:
     assert parsed == {"servers": [{"name": "a", "extra": 1}]}
 
 
+def test_aot_extend_adopts_nested_table_before_its_later_row() -> None:
+    doc = tomlrt.Document()
+    doc["rows"] = AoT()
+    child = Table.section({"x": 1})
+    doc.aot("rows").extend([{"sub": child}, child])
+    child["x"] = 2
+    assert tomlrt.dumps(doc) == td("""
+        [[rows]]
+
+        [rows.sub]
+        x = 2
+
+        [[rows]]
+        x = 1
+        """)
+
+
 def test_aot_slice_installs_fresh_table_once_then_copies() -> None:
     doc = tomlrt.loads("[[items]]\nold = 0\n")
     aot = doc.aot("items")
