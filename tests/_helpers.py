@@ -217,7 +217,7 @@ def _expected_body_tail(c: Container, doc: Document, slots: list[Slot]) -> Slot 
     header = c._header  # noqa: SLF001
     if header is not None:
         cur: Slot = header
-        while isinstance(cur._next, KVSlot) and cur._next.host_path == c._path:  # noqa: SLF001
+        while isinstance(cur._next, KVSlot):  # noqa: SLF001
             cur = cur._next  # noqa: SLF001
         return cur
     if c is not doc:
@@ -227,7 +227,7 @@ def _expected_body_tail(c: Container, doc: Document, slots: list[Slot]) -> Slot 
         if isinstance(slot, StructuralHeaderSlot):
             break
         assert isinstance(slot, KVSlot)
-        assert slot.host_path == (), "root KV before first header must have host ()"
+        assert slot.host_depth == 0, "root KV before first header must have depth zero"
         tail = slot
     return tail
 
@@ -288,15 +288,15 @@ def check_view_caches(doc: Document, ctx: str) -> None:
                 f"{where}: _bindings[{k!r}] bound by multiple containers"
             )
             assert kv.key_path[-1] == k, f"{where}: _bindings[{k!r}] key mismatch"
-            assert kv.host_path + kv.key_path[:-1] == c._path, (  # noqa: SLF001
+            assert kv.key_path[:-1] == c._path[kv.host_depth :], (  # noqa: SLF001
                 f"{where}: _bindings[{k!r}] host/path mismatch"
             )
             bound_kvs.add(id(kv))
             cur = c
-            while cur._path != kv.host_path:  # noqa: SLF001
+            while len(cur._path) != kv.host_depth:  # noqa: SLF001
                 host = cur._host  # noqa: SLF001
                 assert isinstance(host, Container), (
-                    f"{where}: kv.host_path not an ancestor"
+                    f"{where}: kv.host_depth not an ancestor"
                 )
                 cur = host
             assert governing_header[id(kv)] is cur._header, (  # noqa: SLF001
@@ -306,5 +306,5 @@ def check_view_caches(doc: Document, ctx: str) -> None:
     for slot in slots:
         if isinstance(slot, KVSlot):
             assert id(slot) in bound_kvs, (
-                f"{ctx}: KVSlot {slot.host_path + slot.key_path} missing from _bindings"
+                f"{ctx}: KVSlot {slot.key_path} missing from _bindings"
             )

@@ -100,7 +100,7 @@ class KVSlot(Slot):
     """
 
     __slots__ = (
-        "host_path",
+        "host_depth",
         "key_parts",
         "key_path",
         "key_seps",
@@ -109,8 +109,8 @@ class KVSlot(Slot):
         "value",
     )
 
-    host_path: tuple[str, ...]
-    """Full path of the table body this KV physically belongs to."""
+    host_depth: int
+    """Number of key components supplied by the governing header."""
 
     key_parts: tuple[str, ...]
     key_seps: tuple[str, ...]
@@ -124,7 +124,7 @@ class KVSlot(Slot):
         self,
         leading: str,
         eol: str,
-        host_path: tuple[str, ...],
+        host_depth: int,
         key_parts: tuple[str, ...],
         key_seps: tuple[str, ...],
         key_path: tuple[str, ...],
@@ -137,7 +137,7 @@ class KVSlot(Slot):
         self._prev = None
         self._next = None
         self._order = 0
-        self.host_path = host_path
+        self.host_depth = host_depth
         self.key_parts = key_parts
         self.key_seps = key_seps
         self.key_path = key_path
@@ -150,7 +150,7 @@ class KVSlot(Slot):
         return KVSlot(
             self.leading,
             self.eol,
-            self.host_path,
+            self.host_depth,
             self.key_parts,
             self.key_seps,
             self.key_path,

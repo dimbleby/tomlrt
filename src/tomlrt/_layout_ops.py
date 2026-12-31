@@ -201,10 +201,8 @@ def _in_direct_body(parent: Container, after: Slot | None) -> bool:
     if isinstance(after, StructuralHeaderSlot):
         return after is host_header
     assert isinstance(after, KVSlot)
-    if after.host_path != host._path:  # noqa: SLF001
-        return False
     if host_header is None:
-        return True
+        return after.host_depth == 0
     tail = host._body_tail  # noqa: SLF001
     assert tail is not None
     return host_header._order < after._order <= tail._order  # noqa: SLF001
@@ -505,7 +503,7 @@ def _new_kv_slot(
     return KVSlot(
         leading,
         doc._newline,  # noqa: SLF001
-        host_path,
+        len(host_path),
         make_keyparts(key) if key_parts is None else key_parts,
         (".",) * (len(key) - 1) if key_seps is None else key_seps,
         key,
@@ -616,12 +614,7 @@ def _repair_body_tail_on_unlink(host: Container, slot: KVSlot) -> None:
     """Update ``host._body_tail`` in O(1) when ``slot`` is unlinked."""
     if host._body_tail is not slot:  # noqa: SLF001
         return
-    prev = slot._prev  # noqa: SLF001
-    host._body_tail = (  # noqa: SLF001
-        prev
-        if isinstance(prev, KVSlot) and prev.host_path == slot.host_path
-        else host._header  # noqa: SLF001
-    )
+    host._body_tail = slot._prev  # noqa: SLF001
 
 
 def _replace_primary_in_place(
@@ -693,7 +686,7 @@ def _transplant_to_orphan(
     """Give ``val``'s unlinked ``slots`` a private document to live on.
 
     It keeps its path there. Any outer-hosted dotted KVs are rebased to the
-    document's root scope (``host_path=()``) and hoisted ahead of descendant
+    document's root scope and hoisted ahead of descendant
     headers, for a valid document with contiguous root body KVs.
     """
     orphan = private_holder(source)
@@ -702,8 +695,8 @@ def _transplant_to_orphan(
     outer = [s for s in slots if _layout.spells_own_key(s, len(path))]
     if outer:
         for slot in outer:
-            if slot.host_path:
-                _layout.rebase_slot(slot, len(path), path, (), nl)
+            if slot.host_depth:
+                _layout.rebase_slot(slot, len(path), path, 0, nl)
         if slots[0] is not outer[0]:
             ensure_terminator(outer[-1], nl)
             retarget_separator(slots[0], nl if orphan._section_blank_separated else "")  # noqa: SLF001
@@ -876,14 +869,14 @@ def install_layout(
         and source._kind is _Kind.IMPLICIT_SECTION  # noqa: SLF001
     )
     host = _layout.nearest_header_host(parent) if implicit else parent
-    host_path = host._path if implicit else target_path  # noqa: SLF001
+    host_depth = len(host._path) if implicit else len(target_path)  # noqa: SLF001
     if move:
-        slots = _move_private_subtree(source, parent, target_path, host_path)
+        slots = _move_private_subtree(source, parent, target_path, host_depth)
     else:
         slots = _layout.clone_graft_slots(
             source,
             target_path=target_path,
-            host_path=host_path,
+            host_depth=host_depth,
             nl=doc._newline,  # noqa: SLF001
         )
         if isinstance(source, _container.Document):
@@ -909,7 +902,7 @@ def _move_private_subtree(
     value: Container | AoT,
     dest_host: Container | AoT,
     path: tuple[str, ...],
-    host_path: tuple[str, ...],
+    host_depth: int,
 ) -> list[Slot]:
     """Rebase a detached root to ``path``, leaving publication to the caller.
 
@@ -920,7 +913,7 @@ def _move_private_subtree(
     # The private root owns the entire stream, already in document order.
     slots = _layout.owned_slots(value._attached_doc)  # noqa: SLF001
     for slot in slots:
-        _layout.rebase_slot(slot, old_depth, path, host_path, doc._newline)  # noqa: SLF001
+        _layout.rebase_slot(slot, old_depth, path, host_depth, doc._newline)  # noqa: SLF001
     if isinstance(value, _array.AoT):
         assert isinstance(dest_host, _container.Container)
         value._host = dest_host  # noqa: SLF001
@@ -1153,7 +1146,7 @@ def _install_entry(
         items = list(_mapping_items(body))
         dict.clear(table)
     elif free:
-        slots = _move_private_subtree(table, aot, path, path)
+        slots = _move_private_subtree(table, aot, path, len(path))
         own_header = table._header  # noqa: SLF001
         if own_header is not None:
             slots.remove(own_header)

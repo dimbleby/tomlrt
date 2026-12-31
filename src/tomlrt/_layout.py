@@ -192,9 +192,8 @@ def dotted_kvs(view: Container) -> list[Slot]:
 def _expand_header_run(header: StructuralHeaderSlot, out: list[Slot]) -> None:
     """Append ``header`` and its contiguous body KVs to ``out``."""
     out.append(header)
-    host_path = header.key_path
     body = header._next  # noqa: SLF001
-    while isinstance(body, KVSlot) and body.host_path == host_path:
+    while isinstance(body, KVSlot):
         out.append(body)
         body = body._next  # noqa: SLF001
 
@@ -253,7 +252,7 @@ def subtree_depth(view: Container | AoT) -> int:
     while isinstance(view, dict) and view._kind is _Kind.IMPLICIT_SECTION and view:  # noqa: SLF001
         if view._bindings:  # noqa: SLF001
             kv = next(iter(view._bindings.values()))  # noqa: SLF001
-            return len(kv.host_path) + len(kv.key_path) - 1 - levels
+            return kv.host_depth + len(kv.key_path) - 1 - levels
         # Without a direct binding, every child is structural.
         view = next(iter(dict.values(view)))
         levels += 1
@@ -262,7 +261,7 @@ def subtree_depth(view: Container | AoT) -> int:
 
 def spells_own_key(slot: Slot, depth: int) -> TypeGuard[KVSlot]:
     """Whether a subtree slot is a dotted KV hosted above its root."""
-    return isinstance(slot, KVSlot) and len(slot.host_path) < depth
+    return isinstance(slot, KVSlot) and slot.host_depth < depth
 
 
 def split_subtree_slots(
@@ -283,30 +282,29 @@ def rebase_slot(
     s: Slot,
     old_depth: int,
     new_prefix: tuple[str, ...],
-    host_path: tuple[str, ...],
+    host_depth: int,
     nl: str,
 ) -> None:
     """Rebase a slot and its trivia to the destination subtree.
 
-    In-subtree KVs replace their host prefix; headers replace their spelled prefix.
-    Dotted KVs hosted above the source subtree instead move to ``host_path``,
+    Only headers spell the prefix of an entire body. Dotted KVs hosted
+    above the source subtree instead move to ``host_depth``,
     keeping the spelling of key components within the subtree.
     """
     retarget_slot_newlines(s, nl)
     if isinstance(s, KVSlot):
         # Ownership is known; only the host's depth determines the cut.
-        drop = old_depth - len(s.host_path)
+        drop = old_depth - s.host_depth
         if drop <= 0:
-            if s.host_path[:old_depth] != new_prefix:
-                s.host_path = new_prefix + s.host_path[old_depth:]
+            s.host_depth = len(new_prefix) - drop
         else:
-            s.host_path = host_path
+            s.host_depth = host_depth
             s.key_parts, s.key_seps, s.key_path = respell_key_prefix(
                 s.key_parts,
                 s.key_seps,
                 s.key_path,
                 drop,
-                new_prefix[len(host_path) :],
+                new_prefix[host_depth:],
             )
         return
     assert isinstance(s, StructuralHeaderSlot)
@@ -316,7 +314,7 @@ def rebase_slot(
 
 
 def clone_subtree(
-    view: Container | AoT, path: tuple[str, ...], host_path: tuple[str, ...], nl: str
+    view: Container | AoT, path: tuple[str, ...], host_depth: int, nl: str
 ) -> tuple[list[Slot], StructuralHeaderSlot | None]:
     """Copy ``view``'s slots, rebased to ``path``, and pick out its own header."""
     depth = subtree_depth(view)
@@ -325,7 +323,7 @@ def clone_subtree(
     header: StructuralHeaderSlot | None = None
     for slot in owned_slots(view):
         copy = slot.clone()
-        rebase_slot(copy, depth, path, host_path, nl)
+        rebase_slot(copy, depth, path, host_depth, nl)
         cloned.append(copy)
         if slot is own:
             assert isinstance(copy, StructuralHeaderSlot)
@@ -337,11 +335,11 @@ def clone_graft_slots(
     view: Container | AoT,
     *,
     target_path: tuple[str, ...],
-    host_path: tuple[str, ...],
+    host_depth: int,
     nl: str,
 ) -> list[Slot]:
     """Copy ``view``'s block, rebased to ``target_path``."""
-    cloned, header = clone_subtree(view, target_path, host_path, nl)
+    cloned, header = clone_subtree(view, target_path, host_depth, nl)
     if header is not None:
         header.is_aot = False
     return cloned
@@ -354,7 +352,7 @@ def clone_aot_entry_layout(
     nl: str,
 ) -> tuple[StructuralHeaderSlot | None, list[KVSlot], list[Slot]]:
     """Copy a structural source as an AoT entry's header, body and blocks."""
-    slots, header = clone_subtree(source, path, path, nl)
+    slots, header = clone_subtree(source, path, len(path), nl)
     if header is not None:
         header.is_aot = True
         slots.remove(header)
@@ -430,7 +428,7 @@ def extract_subtree_slots(src_table: Container) -> tuple[list[Slot], str]:
     doc = src_table._layout_root  # noqa: SLF001
     assert doc is not None, "subtree extraction requires an attached container"
     nl = doc._newline  # noqa: SLF001
-    cloned, header = clone_subtree(src_table, (), (), nl)
+    cloned, header = clone_subtree(src_table, (), 0, nl)
     assert cloned, "implicit section has no slots"
     promoted = ""
     if header is not None:
