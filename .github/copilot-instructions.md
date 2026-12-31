@@ -227,11 +227,11 @@ maintains rather than making construction go through live edits.
   while applying each slot; trusted clone and extraction paths replay
   already linked slots through the same construction helpers. The *one*
   place that derives implicit containers from slot paths.
-- **`_synth.py`** — plans Python mappings in input order, then emits
-  body-before-subsection layout. Plans hold the eventual KV slots,
-  section/AoT subplans, and deferred source-layout grafts. KV slots are
-  complete when planned but stay private and unlinked; graft copying
-  waits for emission, after input validation.
+- **`_synth.py`** — reserves each section body before walking its mapping
+  in input order. The resulting flat sequence of bodies and deferred
+  grafts is already in document order. Graft copying waits for emission,
+  after input validation. Only document construction records key-order
+  repairs, using the emitted headers to find the affected views.
   Serialization consumes synthesized or extracted slot runs directly;
   only document construction builds logical views over them.
 - **`_inline_synth.py`** — `build_value` validates and builds syntax alone
