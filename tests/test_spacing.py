@@ -593,6 +593,42 @@ def test_aot_resizing_replacement_preserves_copied_body_indent() -> None:
         """)
 
 
+def test_aot_batch_samples_indents_across_empty_entries() -> None:
+    src = td("""
+        [[items]]
+          a = 1
+
+        # target
+          [[items]]
+        """)
+    batch = tomlrt.loads(src)
+    single = tomlrt.loads(src)
+    rows = [{"a": 2}, {}, {"b": 3, "c": 4}]
+    batch.aot("items")[1:1] = rows
+    for index, row in enumerate(rows, 1):
+        single.aot("items").insert(index, row)
+    assert (
+        tomlrt.dumps(batch)
+        == tomlrt.dumps(single)
+        == td("""
+        [[items]]
+          a = 1
+
+          [[items]]
+          a = 2
+
+          [[items]]
+
+          [[items]]
+          b = 3
+          c = 4
+
+        # target
+          [[items]]
+        """)
+    )
+
+
 def test_aot_slice_insertion_indents_like_insert() -> None:
     src = td("""
         [[items]]

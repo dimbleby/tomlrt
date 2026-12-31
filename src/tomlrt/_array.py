@@ -720,7 +720,7 @@ class AoT(_ViewBase, list["Table"]):
             created = _make_unattached_entry(entry)
             list.append(self, created)
             return created
-        return _layout_ops.add_aot_entry(self, entry)
+        return _layout_ops.install_entry(self, entry, len(self))
 
     @override
     def extend(self, values: Iterable[Table | Mapping[str, TomlInput]]) -> None:
@@ -741,7 +741,7 @@ class AoT(_ViewBase, list["Table"]):
             list.insert(self, index, _make_unattached_entry(entry))
             return
         idx = _norm_insert_index(index, len(self))
-        _layout_ops.add_aot_entry(self, entry, index=idx)
+        _layout_ops.install_entry(self, entry, idx)
 
     @override
     def remove(self, value: Mapping[str, TomlInput]) -> None:
@@ -797,8 +797,7 @@ class AoT(_ViewBase, list["Table"]):
             return self
         originals = list(self)
         for _ in range(n - 1):
-            for e in originals:
-                _layout_ops.add_aot_entry(self, e)
+            _layout_ops.insert_aot_entries(self, originals)
         return self
 
 
