@@ -101,7 +101,12 @@ class Place:
 
 
 def bind_new(
-    parent: Container, key: str, value: TomlInput, place: Place | None = None
+    parent: Container,
+    key: str,
+    value: TomlInput,
+    place: Place | None = None,
+    *,
+    indent: str | None = None,
 ) -> None:
     """Install a prepared value under a new key or in a vacated place."""
     node: Value | None = scalar_node(value)
@@ -115,7 +120,7 @@ def bind_new(
         return
     if node is None:
         node, value = build_live_value(value, parent._layout_root, parent, key)  # noqa: SLF001
-    append_direct_kv(parent, key, node)
+    append_direct_kv(parent, key, node, indent=indent)
     dict.__setitem__(parent, key, value)
 
 
@@ -372,35 +377,45 @@ def _splice_body(slots: Sequence[Slot], after: Slot | None, doc: Document) -> No
 
 
 def append_direct_kv(
-    c: Container, key: str, value: Value, *, place: Place | None = None
+    c: Container,
+    key: str,
+    value: Value,
+    *,
+    place: Place | None = None,
+    indent: str | None = None,
 ) -> None:
     """Add ``key = value`` to ``c``, in ``place`` or at the end of its body.
 
     A table without a header takes it as a dotted key, if that is how it is
     already spelled, and otherwise gains a header.
     """
-    if c._kind is not _Kind.IMPLICIT_SECTION:  # noqa: SLF001
-        append_kv(c, (key,), value, c, None, place)
-        return
-    sibling = _layout.last_dotted_kv(c)
-    if sibling is None and not (place is not None and place.dotted):
-        _promote_implicit(c, key, value, place)
-        return
-    names = [key]
-    host = _layout.nearest_header_host(c, names)
-    names.reverse()
-    append_kv(host, tuple(names), value, c, sibling, place)
+    path: tuple[str, ...] = (key,)
+    host, sibling = c, None
+    if c._kind is _Kind.IMPLICIT_SECTION:  # noqa: SLF001
+        sibling = _layout.last_dotted_kv(c)
+        if sibling is None and not (place is not None and place.dotted):
+            _promote_implicit(c, key, value, place)
+            return
+        names = [key]
+        host = _layout.nearest_header_host(c, names)
+        path = tuple(reversed(names))
+        indent = None
+    slot = _new_kv_slot(
+        _kv_separator_leading(host, indent),
+        host._attached_doc,  # noqa: SLF001
+        host._path,  # noqa: SLF001
+        path,
+        value,
+    )
+    _place_kv(host, c, slot, sibling, place)
 
 
-def append_kv(
+def _place_kv(
     host: Container,
-    key_path: tuple[str, ...],
-    value: Value,
     leaf_parent: Container,
-    sibling: Slot | None = None,
+    slot: KVSlot,
+    sibling: Slot | None,
     place: Place | None = None,
-    key_parts: tuple[str, ...] | None = None,
-    key_seps: tuple[str, ...] | None = None,
 ) -> None:
     """Add a KV line to ``host``'s body, binding its leaf in ``leaf_parent``.
 
@@ -413,18 +428,9 @@ def append_kv(
     elif sibling is None:
         after = host._body_tail  # noqa: SLF001
     else:
-        after = _dotted_anchor(sibling, key_path[:-1])
-    slot = _new_kv_slot(
-        _kv_separator_leading(host, doc),
-        doc,
-        host._path,  # noqa: SLF001
-        key_path,
-        value,
-        key_parts,
-        key_seps,
-    )
+        after = _dotted_anchor(sibling, slot.key_path[:-1])
     _splice_body((slot,), after, doc)
-    leaf_parent._bindings[key_path[-1]] = slot  # noqa: SLF001
+    leaf_parent._bindings[slot.key_path[-1]] = slot  # noqa: SLF001
     host._advance_body_tail(slot)  # noqa: SLF001
 
 
@@ -453,19 +459,8 @@ def _last_body_kv(c: Container) -> KVSlot | None:
 _header_order = operator.attrgetter("_header._order")
 
 
-def _aot_sibling_last_kv(c: Container) -> KVSlot | None:
+def _aot_sibling_last_kv(aot: AoT, index: int) -> KVSlot | None:
     """Sample the immediately preceding entry's body, then the following one."""
-    aot = c._host  # noqa: SLF001
-    if not isinstance(aot, _array.AoT) or len(aot) <= 1:
-        return None
-    header = c._header  # noqa: SLF001
-    assert header is not None
-    index = bisect.bisect_left(
-        aot,
-        header._order,  # noqa: SLF001
-        key=_header_order,
-    )
-    assert aot[index] is c
     for neighbor in (index - 1, index + 1):
         if 0 <= neighbor < len(aot):
             slot = _last_body_kv(aot[neighbor])
@@ -474,17 +469,28 @@ def _aot_sibling_last_kv(c: Container) -> KVSlot | None:
     return None
 
 
-def _kv_separator_leading(c: Container, doc: Document) -> str:
+def _kv_separator_leading(c: Container, indent: str | None = None) -> str:
     """Pick leading trivia for a new KV slot in ``c``'s body.
 
     It continues the indent and blank-gap of the body's last KV, dotted or
-    not. An empty body borrows the indent of an adjacent AoT entry's, or
-    else that of its own header.
+    not. Only an empty body uses the initial indent. For a later edit,
+    recover it from a neighbouring AoT entry or the table's own header.
     """
     last = _last_body_kv(c)
     if last is not None:
+        if "\n" not in last.leading:
+            return last.leading
+        doc = c._attached_doc  # noqa: SLF001
         return _peer_separator(last.leading, doc) + trailing_ws(last.leading)
-    peer = _aot_sibling_last_kv(c) or c._header  # noqa: SLF001
+    if indent is not None:
+        return indent
+    peer: Slot | None = c._header  # noqa: SLF001
+    aot = c._host  # noqa: SLF001
+    if isinstance(aot, _array.AoT) and len(aot) > 1:
+        assert peer is not None
+        index = bisect.bisect_left(aot, peer._order, key=_header_order)  # noqa: SLF001
+        assert aot[index] is c
+        peer = _aot_sibling_last_kv(aot, index) or peer
     return trailing_ws(peer.leading) if peer is not None else ""
 
 
@@ -1003,23 +1009,9 @@ def attach_section_at(
 
     # A key after a subsection would need the header that it may have dropped.
     pending.sort(key=lambda item: is_structural(item[1]))
-    _fill(section, pending)
+    for key, value in pending:
+        bind_new(section, key, value)
     return section
-
-
-def _fill(
-    table: Table,
-    items: Iterable[tuple[str, TomlInput]],
-    body_indent: str | None = None,
-) -> None:
-    """Lay out ``items`` in a newly bound, empty table."""
-    for key, value in items:
-        bind_new(table, key, value)
-        if body_indent is not None:
-            tail = _last_body_kv(table)
-            if tail is not None and tail.key_path == (key,):
-                tail.leading = strip_trailing_ws(tail.leading) + body_indent
-                body_indent = None
 
 
 # ---------------------------------------------------------------------------
@@ -1136,7 +1128,14 @@ def install_entry(
     if not free and (own_body or blocks):
         _build_cloned_views(table, itertools.chain(own_body, blocks))
     _maybe_demote_synthetic_empty_header(parent)
-    _fill(table, items, body_indent)
+    if items:
+        peer = _aot_sibling_last_kv(aot, index) or header
+        indent = trailing_ws(peer.leading)
+        for key, value in items:
+            bind_new(table, key, value, indent=indent)
+            if body_indent is not None and (kv := table._bindings.get(key)) is not None:  # noqa: SLF001
+                kv.leading = strip_trailing_ws(kv.leading) + body_indent
+                body_indent = None
     return table
 
 
@@ -1395,13 +1394,19 @@ def _populate_promoted_inline_entries(
         leaf_parent = ensure_implicit_chain(target, key_path[:-1])
         leaf = key_path[-1]
         decoded = _decode_value(value, doc, leaf_parent, leaf)
-        append_kv(
-            target,
+        slot = _new_kv_slot(
+            _kv_separator_leading(target),
+            doc,
+            target._path,  # noqa: SLF001
             key_path,
             value,
+            source.key_parts,
+            source.key_seps,
+        )
+        _place_kv(
+            target,
             leaf_parent,
+            slot,
             None if leaf_parent is target else _layout.last_dotted_kv(leaf_parent),
-            key_parts=source.key_parts,
-            key_seps=source.key_seps,
         )
         dict.__setitem__(leaf_parent, leaf, decoded)
