@@ -10590,7 +10590,7 @@ def test_sort_smart_key_leaves_before_sections() -> None:
         v = doc[k]
         if isinstance(v, AoT):
             return True
-        return isinstance(v, Table) and not v._inline  # noqa: SLF001
+        return isinstance(v, Table) and not v.is_inline
 
     doc.sort(key=lambda k: (_is_section(k), k))
     assert tomlrt.dumps(doc) == td("""
