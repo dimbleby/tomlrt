@@ -82,37 +82,32 @@ def renormalise_aot_order(aot: AoT, new_logical_order: Sequence[Table]) -> None:
     list.__setitem__(aot, slice(None), new_logical_order)
 
 
-def _sort_anchor(doc: Document, c: Container, slots: list[Slot]) -> Slot | None:
-    """Find the surviving predecessor after cutting the sorted container."""
+def _cut_for_sort(
+    doc: Document, slots: list[Slot], outer: Container | None
+) -> Slot | None:
+    """Cut the sorted region, leaving any interleaved foreign KVs ahead of it."""
     first = slots[0]
     anchor = first._prev  # noqa: SLF001
-    dotted = _layout.dotted_kvs(c)
-    if not dotted:
+    tail = outer._body_tail if outer is not None else None  # noqa: SLF001
+    last_prev, tail = cut_slots(doc, slots, slots[-1], tail)
+    if outer is None:
         return anchor
 
-    # Only dotted leaves share a body with foreign keys. Leave interleaved
-    # keys ahead of the gathered blocks, but never cross a foreign header.
-    host = _layout.nearest_header_host(c)
-    header = host._header  # noqa: SLF001
-    tail = host._body_tail  # noqa: SLF001
-    assert tail is not None
+    outer._body_tail = tail  # noqa: SLF001
+    header = outer._header  # noqa: SLF001
     if header is not None and header._order > first._order:  # noqa: SLF001
         # A forward-declared child precedes the body hosting the leaves.
-        anchor = tail
-    else:
-        foreign = anchor._next if anchor is not None else doc._head  # noqa: SLF001
-        if not isinstance(foreign, KVSlot) or foreign._order > slots[-1]._order:  # noqa: SLF001
-            return anchor
-        cut = separator_end(first.leading)
-        foreign.leading = first.leading[:cut] + foreign.leading
-        first.leading = first.leading[cut:]
-        anchor = min(tail, slots[-1], key=_layout.slot_order)
-
-    for kv in reversed(dotted):
-        if anchor is not kv:
-            break
-        anchor = kv._prev  # noqa: SLF001
-    return anchor
+        return tail
+    foreign = anchor._next if anchor is not None else doc._head  # noqa: SLF001
+    if not isinstance(foreign, KVSlot) or foreign._order > slots[-1]._order:  # noqa: SLF001
+        return anchor
+    cut = separator_end(first.leading)
+    foreign.leading = first.leading[:cut] + foreign.leading
+    first.leading = first.leading[cut:]
+    # Stop at the end of the enclosing body or the last cut, whichever came first.
+    assert tail is not None
+    assert last_prev is not None
+    return min(tail, last_prev, key=_layout.slot_order)
 
 
 def sort_container(
@@ -183,23 +178,25 @@ def sort_container(
 
     leaves: dict[str, list[Slot]] = {}
     sections: dict[str, list[Slot]] = {}
-    movable_slots: list[Slot] = []
-    section: list[Slot] | None = None
-    for slot in _layout.owned_slots(c):
-        if isinstance(slot, StructuralHeaderSlot):
-            if len(slot.key_path) > c_plen:
-                section = sections.setdefault(slot.key_path[c_plen], [])
-                section.append(slot)
-            elif slot is not header_slot:
-                continue
-        elif _layout.spells_own_key(slot, c_plen + 1):
+    movable_slots = _layout.owned_slots(c)
+    if header is not None and header_slot is None:
+        movable_slots.remove(header)
+    pending = iter(movable_slots)
+    for slot in pending:
+        if isinstance(slot, KVSlot):
             name = slot.key_path[c_plen - slot.host_depth]
             leaves.setdefault(name, []).append(slot)
-        else:
-            # A descendant's body always follows its own header.
-            assert section is not None
+        elif slot is not header_slot:
+            # The header determines the destination of its entire body.
+            assert isinstance(slot, StructuralHeaderSlot)
+            section = sections.setdefault(slot.key_path[c_plen], [])
             section.append(slot)
-        movable_slots.append(slot)
+            assert slot.container is not None
+            tail = slot.container._body_tail  # noqa: SLF001
+            cursor: Slot = slot
+            while cursor is not tail:
+                cursor = next(pending)
+                section.append(cursor)
 
     if (
         current != list(c)
@@ -213,8 +210,8 @@ def sort_container(
     earliest_owned = movable_slots[0]
     old_tail = doc._tail  # noqa: SLF001
     assert old_tail is not None
-    cut_slots(doc, movable_slots)
-    anchor_prev = _sort_anchor(doc, c, movable_slots)
+    host = _layout.nearest_header_host(c) if leaves else None
+    anchor_prev = _cut_for_sort(doc, movable_slots, host if host is not c else None)
 
     placements: list[tuple[list[Slot], str]] = []
     if header_slot is not None:
@@ -236,8 +233,7 @@ def sort_container(
 
     _place_blocks(doc, anchor_prev, placements)
     terminate_unless_tail(old_tail, doc)
-    if leaves:
-        host = _layout.nearest_header_host(c)
+    if host is not None:
         last_leaf = leaves[(mixed_keys or pure_leaves)[-1]][-1]
         assert isinstance(last_leaf, KVSlot)
         if not isinstance(last_leaf._next, KVSlot):  # noqa: SLF001
