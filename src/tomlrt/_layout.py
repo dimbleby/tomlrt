@@ -77,23 +77,6 @@ def binding_declaration(parent: Container, key: str) -> Slot | None:
     return value._header if is_section(value) else None  # noqa: SLF001
 
 
-def binding_primary(parent: Container, key: str) -> Slot:
-    """Find the binding's own declaration, else its primary owned slot."""
-    decl = binding_declaration(parent, key)
-    if decl is not None:
-        return decl
-    val = dict.__getitem__(parent, key)
-    if is_aot(val):
-        header = val[0]._header  # noqa: SLF001
-        assert header is not None
-        return header
-    assert is_section(val)
-    first = min(_iter_dotted_kvs(val), key=slot_order, default=None)
-    if first is not None:
-        return first
-    return min(iter_subtree_headers(val, first_per_aot=True), key=slot_order)
-
-
 def binding_has_header(parent: Container, key: str) -> bool:
     """Whether ``parent[key]`` or its descendants own a structural header."""
     if key in parent._bindings:  # noqa: SLF001

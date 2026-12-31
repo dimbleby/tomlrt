@@ -463,6 +463,38 @@ def link_run_between(
         doc._tail = run[-1] if run else prev  # noqa: SLF001
 
 
+def cut_slots(
+    doc: Document,
+    slots: list[Slot],
+    anchor: Slot | None = None,
+    tail: Slot | None = None,
+) -> tuple[Slot | None, Slot | None]:
+    """Cut ordered slots and return the surviving positions of two markers.
+
+    A marker in a removed run falls back to the run's predecessor.
+    Other markers stay put. Both refer to the original slot order.
+    Leave old links readable until the caller relinks the slots.
+    """
+    pending = iter(slots)
+    first = next(pending)
+    while True:
+        last = first
+        for following in pending:
+            if last._next is not following:  # noqa: SLF001
+                break
+            last = following
+        nxt = last._next  # noqa: SLF001
+        prev = first._prev  # noqa: SLF001
+        if anchor is not None and first._order <= anchor._order <= last._order:  # noqa: SLF001
+            anchor = prev
+        if tail is not None and first._order <= tail._order <= last._order:  # noqa: SLF001
+            tail = prev
+        link_run_between(prev, (), nxt, doc)
+        if last is slots[-1]:
+            return anchor, tail
+        first = following
+
+
 def terminate_unless_tail(slot: Slot, doc: Document) -> None:
     """Ensure ``slot`` has a trailing newline, unless it is now the doc tail.
 
@@ -477,6 +509,7 @@ __all__ = [
     "KVSlot",
     "Slot",
     "StructuralHeaderSlot",
+    "cut_slots",
     "ensure_terminator",
     "leading_at",
     "link_run_between",

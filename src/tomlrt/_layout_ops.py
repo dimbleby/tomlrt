@@ -30,6 +30,7 @@ from tomlrt._scalar import scalar_node
 from tomlrt._slots import (
     KVSlot,
     StructuralHeaderSlot,
+    cut_slots,
     ensure_terminator,
     leading_at,
     link_run_between,
@@ -130,10 +131,21 @@ def replacing(parent: Container, key: str) -> Generator[Place]:
     that cannot use the place goes where a new key would, and moves to the end
     of ``parent``'s keys. Declaration comments follow it even there.
     """
-    path = (*parent._path, key)  # noqa: SLF001
+    value = dict.__getitem__(parent, key)
     declaration = _layout.binding_declaration(parent, key)
-    primary = _layout.binding_primary(parent, key)
-    after, successor = _binding_run_neighbours(primary, path)
+    slots: list[Slot] = (
+        [declaration] if isinstance(declaration, KVSlot) else _layout.owned_slots(value)
+    )
+    primary = declaration or slots[0]
+    if declaration is None and is_section(value):
+        # A forward declaration may precede the dotted body we replace.
+        depth = len(value._path)  # noqa: SLF001
+        primary = next((s for s in slots if _layout.spells_own_key(s, depth)), primary)
+    doc = parent._attached_doc  # noqa: SLF001
+    old_head = doc._head  # noqa: SLF001
+    host = _layout.nearest_header_host(parent)
+    after, host._body_tail = cut_slots(doc, slots, primary, host._body_tail)  # noqa: SLF001
+    successor = after._next if after is not None else doc._head  # noqa: SLF001
     saved_leading = primary.leading
     previous_comments = _declaration_comments(declaration)
     successor_leading = successor.leading if successor is not None else ""
@@ -143,9 +155,9 @@ def replacing(parent: Container, key: str) -> Generator[Place]:
         takes_header=not isinstance(successor, KVSlot),
         takes_kv=_in_direct_body(parent, after),
     )
-    doc = parent._attached_doc  # noqa: SLF001
-    old_head = doc._head  # noqa: SLF001
-    _unlink_keys(parent, (key,), materialise_empty=False)
+    _strip_new_head(doc, old_head)
+    parent._bindings.pop(key, None)  # noqa: SLF001
+    _detach(value, slots, doc)
     # Hold the key's place, but not its old view, until the replacement lands.
     dict.__setitem__(parent, key, None)
     yield place
@@ -196,33 +208,6 @@ def _in_direct_body(parent: Container, after: Slot | None) -> bool:
     tail = host._body_tail  # noqa: SLF001
     assert tail is not None
     return host_header._order < after._order <= tail._order  # noqa: SLF001
-
-
-def _slot_binding_root(slot: Slot) -> tuple[str, ...]:
-    """Return the full binding path represented by ``slot``."""
-    if isinstance(slot, StructuralHeaderSlot):
-        return slot.key_path
-    assert isinstance(slot, KVSlot)
-    return (*slot.host_path, *slot.key_path)
-
-
-def _binding_run_neighbours(
-    primary: Slot, path_prefix: tuple[str, ...]
-) -> tuple[Slot | None, Slot | None]:
-    """Return the slots immediately outside a binding's first physical run."""
-    plen = len(path_prefix)
-
-    predecessor = primary._prev  # noqa: SLF001
-    while (
-        predecessor is not None
-        and _slot_binding_root(predecessor)[:plen] == path_prefix
-    ):
-        predecessor = predecessor._prev  # noqa: SLF001
-
-    succ: Slot | None = primary
-    while succ is not None and _slot_binding_root(succ)[:plen] == path_prefix:
-        succ = succ._next  # noqa: SLF001
-    return predecessor, succ
 
 
 def _declaration_comments(
@@ -600,18 +585,24 @@ def _unlink_keys(c: Container, keys: Sequence[str], *, materialise_empty: bool) 
     for key in keys:
         c._bindings.pop(key, None)  # noqa: SLF001
 
-    # Unlinking the document head strips leading blanks from its successor.
-    # Work backwards so only a surviving slot can be promoted and changed.
-    for slot in reversed(slots):
-        if isinstance(slot, KVSlot):
-            _repair_body_tail_on_unlink(outer_host, slot)
-        unlink_slot(slot, doc)
-
+    old_head = doc._head  # noqa: SLF001
+    _, outer_host._body_tail = cut_slots(doc, slots, tail=outer_host._body_tail)  # noqa: SLF001
+    _strip_new_head(doc, old_head)
     for value, child_slots in plans:
-        if is_structural(value):
-            _transplant_to_orphan(value, child_slots, doc)
-        else:
-            reset_displaced_views(value)
+        _detach(value, child_slots, doc)
+
+
+def _detach(value: TomlInput, slots: list[Slot], doc: Document) -> None:
+    if is_structural(value):
+        _transplant_to_orphan(value, slots, doc)
+    else:
+        reset_displaced_views(value)
+
+
+def _strip_new_head(doc: Document, old_head: Slot | None) -> None:
+    head = doc._head  # noqa: SLF001
+    if head is not None and head is not old_head:
+        _strip_leading_blank_lines(head)
 
 
 def _unlink_direct_kv(parent: Container, key: str, kv: KVSlot, doc: Document) -> None:
@@ -1273,8 +1264,12 @@ def _orphan_aot_entries(aot: AoT, entries: Sequence[Table]) -> None:
     doc = aot._attached_doc  # noqa: SLF001
     plans = [(entry, _layout.owned_slots(entry)) for entry in entries]
     for _, owned in reversed(plans):
-        for slot in reversed(owned):
-            unlink_slot(slot, doc)
+        if len(owned) == 1:
+            unlink_slot(owned[0], doc)
+        else:
+            old_head = doc._head  # noqa: SLF001
+            cut_slots(doc, owned)
+            _strip_new_head(doc, old_head)
 
     for entry, owned in plans:
         header = entry._header  # noqa: SLF001

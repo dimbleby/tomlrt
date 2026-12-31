@@ -457,7 +457,9 @@ wrong.
   its contiguous direct body, or `_header` when empty (`None` on an
   empty `Document` or non-host implicit table). Because a headed
   section's body is contiguous in the flat stream, unlinking `_body_tail`
-  repairs it in O(1) via `slot._prev` (`_repair_body_tail_on_unlink`).
+  repairs it in O(1) via `slot._prev` (`_repair_body_tail_on_unlink`)
+  or the preceding slot of the removed run. `_slots.cut_slots` returns
+  surviving marker positions; callers update the host's tail.
 - **AoT entry membership and order live in the `AoT` list and the
   linked stream.** Sibling entries at the same path are distinguished
   by their `Table` and `StructuralHeaderSlot` identity; `owned_slots`

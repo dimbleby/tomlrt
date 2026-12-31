@@ -6,7 +6,6 @@ that a header cannot claim a key from another body.
 
 from __future__ import annotations
 
-import itertools
 from collections import deque
 from typing import TYPE_CHECKING
 
@@ -14,6 +13,7 @@ from tomlrt import _layout
 from tomlrt._slots import (
     KVSlot,
     StructuralHeaderSlot,
+    cut_slots,
     leading_at,
     link_run_between,
     terminate_unless_tail,
@@ -29,16 +29,6 @@ if TYPE_CHECKING:
     from tomlrt._array import AoT
     from tomlrt._container import Container, Document, Table
     from tomlrt._slots import Slot
-
-
-def _cut_slots(doc: Document, slots: list[Slot]) -> None:
-    """Cut each contiguous run of ordered slots, leaving foreign runs linked."""
-    prev = slots[0]._prev  # noqa: SLF001
-    for left, right in itertools.pairwise(slots):
-        if left._next is not right:  # noqa: SLF001
-            link_run_between(prev, (), left._next, doc)  # noqa: SLF001
-            prev = right._prev  # noqa: SLF001
-    link_run_between(prev, (), slots[-1]._next, doc)  # noqa: SLF001
 
 
 def _place_blocks(
@@ -83,7 +73,7 @@ def renormalise_aot_order(aot: AoT, new_logical_order: Sequence[Table]) -> None:
     for position, block in moves:
         anchor = position[0]._prev  # noqa: SLF001
         groups.setdefault(anchor, []).append((block, leading_at(block[0], position[0])))
-        _cut_slots(doc, position)
+        cut_slots(doc, position)
     for anchor, placements in groups.items():
         _place_blocks(doc, anchor, placements)
     terminate_unless_tail(old_tail, doc)
@@ -232,7 +222,7 @@ def sort_container(
     earliest_owned = movable_slots[0]
     old_tail = doc._tail  # noqa: SLF001
     assert old_tail is not None
-    _cut_slots(doc, movable_slots)
+    cut_slots(doc, movable_slots)
     anchor_prev = _sort_anchor(doc, c, movable_slots)
 
     placements: list[tuple[list[Slot], str]] = []
