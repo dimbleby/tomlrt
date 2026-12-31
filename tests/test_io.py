@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import io
 from typing import TYPE_CHECKING
 
@@ -26,6 +27,15 @@ def test_load_from_binary_stream() -> None:
     fp = io.BytesIO(b"name = 'ada'\n")
     doc = tomlrt.load(fp)
     assert doc["name"] == "ada"
+
+
+def test_load_and_dump_gzip(tmp_path: Path) -> None:
+    source = "# preserved\r\nname = 'ada'\r\n"
+    path = tmp_path / "document.toml.gz"
+    with gzip.open(path, "wb") as writer:
+        tomlrt.dump(tomlrt.loads(source), writer)
+    with gzip.open(path, "rb") as reader:
+        assert tomlrt.dumps(tomlrt.load(reader)) == source
 
 
 def test_load_from_real_file_path(tmp_path: Path) -> None:

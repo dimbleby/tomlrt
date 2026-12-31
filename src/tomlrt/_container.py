@@ -504,7 +504,7 @@ class Container(_ViewBase, dict[str, Any]):
     # ------------------------------------------------------------------
 
     @override
-    def __setitem__(self, key: str, value: Any) -> None:
+    def __setitem__(self, key: str, value: TomlInput) -> None:
         # Reject a bad key or value before they reach the layout
         # pipeline and fail later with an opaque error, or — worse —
         # after a structural overwrite has already torn down the old
@@ -616,12 +616,26 @@ class Container(_ViewBase, dict[str, Any]):
         del self[key]
         return key, value
 
+    # The explicit Mapping arm gives mixed-value dict literals a type context.
+    @overload
+    def update(
+        self,
+        other: Mapping[str, TomlInput] | SupportsKeysAndGetItem[str, TomlInput],
+        /,
+        **kwargs: TomlInput,
+    ) -> None: ...
+    @overload
+    def update(
+        self, other: Iterable[tuple[str, TomlInput]], /, **kwargs: TomlInput
+    ) -> None: ...
+    @overload
+    def update(self, /, **kwargs: TomlInput) -> None: ...
     @override
-    def update(self, *args: Any, **kwargs: Any) -> None:
+    def update(self, /, *args: Any, **kwargs: TomlInput) -> None:
         if len(args) > 1:
             msg = f"update expected at most 1 argument, got {len(args)}"
             raise TypeError(msg)
-        items: list[tuple[str, object]] = []
+        items: list[tuple[str, TomlInput]] = []
         if args:
             other = args[0]
             if hasattr(other, "keys"):
@@ -680,12 +694,20 @@ class Container(_ViewBase, dict[str, Any]):
         """
         return _layout.binding_has_header(self, key)
 
-    # Broader than dict's union signature by design: mutation accepts the same
-    # keys/getitem objects and key-value iterables as dict.update().
-    @override
-    def __ior__(  # type: ignore[override]
+    # Unlike dict.__or__, the in-place operator can take pairs or a keys/getitem
+    # object, but must validate their contents before storing them in TOML.
+    @overload  # type: ignore[override, misc]
+    def __ior__(
         self,
-        other: SupportsKeysAndGetItem[str, Any] | Iterable[tuple[str, Any]],
+        other: Mapping[str, TomlInput] | SupportsKeysAndGetItem[str, TomlInput],
+        /,
+    ) -> Self: ...
+    @overload
+    def __ior__(self, other: Iterable[tuple[str, TomlInput]], /) -> Self: ...
+    @override
+    def __ior__(
+        self,
+        other: SupportsKeysAndGetItem[str, TomlInput] | Iterable[tuple[str, TomlInput]],
         /,
     ) -> Self:
         self.update(other)
