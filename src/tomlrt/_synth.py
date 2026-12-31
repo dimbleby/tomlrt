@@ -91,7 +91,7 @@ class _Graft:
 
     def clone(self, nl: str, *, dotted: bool) -> list[KVSlot]:
         slots = clone_graft_slots(
-            self.source, target_path=self.path, host_path=self.path[:-1], nl=nl
+            self.source, target_path=self.path, host_depth=len(self.path) - 1, nl=nl
         )
         body, self.blocks = split_subtree_slots(slots, len(self.path))
         if isinstance(self.source, Document):
@@ -141,7 +141,15 @@ class _Builder:
             key_path = (key,)
             body.values.append(
                 KVSlot(
-                    "", nl, path, make_keyparts(key_path), (), key_path, " ", " ", value
+                    "",
+                    nl,
+                    len(path),
+                    make_keyparts(key_path),
+                    (),
+                    key_path,
+                    " ",
+                    " ",
+                    value,
                 )
             )
         if entry or (path and (body.values or len(self.chunks) == start)):

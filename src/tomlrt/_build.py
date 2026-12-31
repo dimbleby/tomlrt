@@ -40,14 +40,15 @@ def _build_containers(root: Container, slots: list[Slot]) -> None:
     Each KV's host is threaded through from the most recent header.
     """
     current_host = root
-    root_path = host_path = root._path  # noqa: SLF001
+    root_path = root._path  # noqa: SLF001
+    host_depth = len(root_path)
     for slot in slots:
         if isinstance(slot, StructuralHeaderSlot):
             current_host = _apply_header(root, slot, root_path)
-            host_path = slot.key_path
+            host_depth = len(slot.key_path)
         else:
             assert isinstance(slot, KVSlot)
-            assert slot.host_path == host_path
+            assert slot.host_depth == host_depth
             _apply_kv(slot, current_host)
 
 
@@ -169,7 +170,7 @@ def _apply_kv(
     if error is not None:
         assert decoded is not None
         if name in target:
-            raise key_conflict(target[name], slot.host_path + path, error, at=at)
+            raise key_conflict(target[name], host._path + path, error, at=at)  # noqa: SLF001
         host._body_tail = slot  # noqa: SLF001
     else:
         assert name not in target
@@ -181,9 +182,10 @@ def _apply_kv(
 
 
 def _walk_dotted_kv(
-    slot: KVSlot, target: Container, error: ErrorBuilder | None, at: int
+    slot: KVSlot, host: Container, error: ErrorBuilder | None, at: int
 ) -> Container:
     """Resolve or create the tables that a dotted KV's prefix names."""
+    target = host
     path = slot.key_path
     for depth, name in enumerate(path[:-1], 1):
         child = target.get(name)
@@ -194,9 +196,9 @@ def _walk_dotted_kv(
             if isinstance(child, AoT) or (
                 isinstance(child, Table) and child._header is not None  # noqa: SLF001
             ):
-                raise dotted_conflict(child, slot.host_path, path, depth, error, at=at)
+                raise dotted_conflict(child, host._path, path, depth, error, at=at)  # noqa: SLF001
             if not isinstance(child, Table) or child._inline:  # noqa: SLF001
-                joined = ".".join(slot.host_path + path[:depth])
+                joined = ".".join(host._path + path[:depth])  # noqa: SLF001
                 msg = f"key {joined!r} already defined as a value"
                 raise error(msg, at=at)
         assert isinstance(child, Table)

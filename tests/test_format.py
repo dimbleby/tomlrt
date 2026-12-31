@@ -2236,7 +2236,7 @@ def test_host_kv_slot_resolves_a_dotted_key_array() -> None:
     slot = host_kv_slot(doc.table("s").array("a"))
     assert isinstance(slot, KVSlot)
     assert slot.key_path == ("a",)
-    assert slot.host_path == ("s",)
+    assert slot.host_depth == 1
 
 
 def test_host_kv_slot_none_when_detached() -> None:

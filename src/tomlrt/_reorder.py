@@ -82,23 +82,6 @@ def renormalise_aot_order(aot: AoT, new_logical_order: Sequence[Table]) -> None:
     list.__setitem__(aot, slice(None), new_logical_order)
 
 
-def _owned_child_key(slot: Slot, depth: int) -> str | None:
-    """Classify a slot already known to belong to the container at ``depth``.
-
-    ``_layout.owned_slots`` establishes membership, including AoT-entry ownership.
-    The container's own header names no child; KVs use host/key geometry.
-    """
-    if isinstance(slot, KVSlot):
-        host = slot.host_path
-        host_depth = len(host)
-        if host_depth > depth:
-            return host[depth]
-        return slot.key_path[depth - host_depth]
-    assert isinstance(slot, StructuralHeaderSlot)
-    path = slot.key_path
-    return path[depth] if len(path) > depth else None
-
-
 def _sort_anchor(doc: Document, c: Container, slots: list[Slot]) -> Slot | None:
     """Find the surviving predecessor after cutting the sorted container."""
     first = slots[0]
@@ -201,13 +184,21 @@ def sort_container(
     leaves: dict[str, list[Slot]] = {}
     sections: dict[str, list[Slot]] = {}
     movable_slots: list[Slot] = []
+    section: list[Slot] | None = None
     for slot in _layout.owned_slots(c):
-        if slot is not header_slot:
-            name = _owned_child_key(slot, c_plen)
-            if name is None:
+        if isinstance(slot, StructuralHeaderSlot):
+            if len(slot.key_path) > c_plen:
+                section = sections.setdefault(slot.key_path[c_plen], [])
+                section.append(slot)
+            elif slot is not header_slot:
                 continue
-            groups = leaves if _layout.spells_own_key(slot, c_plen + 1) else sections
-            groups.setdefault(name, []).append(slot)
+        elif _layout.spells_own_key(slot, c_plen + 1):
+            name = slot.key_path[c_plen - slot.host_depth]
+            leaves.setdefault(name, []).append(slot)
+        else:
+            # A descendant's body always follows its own header.
+            assert section is not None
+            section.append(slot)
         movable_slots.append(slot)
 
     if (
@@ -247,15 +238,8 @@ def sort_container(
     terminate_unless_tail(old_tail, doc)
     if leaves:
         host = _layout.nearest_header_host(c)
-        last_leaf = next(
-            block[-1]
-            for block, _leading in reversed(placements)
-            if isinstance(block[-1], KVSlot) and block[-1].host_path == host._path  # noqa: SLF001
-        )
+        last_leaf = leaves[(mixed_keys or pure_leaves)[-1]][-1]
         assert isinstance(last_leaf, KVSlot)
-        if not (
-            isinstance(last_leaf._next, KVSlot)  # noqa: SLF001
-            and last_leaf._next.host_path == host._path  # noqa: SLF001
-        ):
+        if not isinstance(last_leaf._next, KVSlot):  # noqa: SLF001
             host._body_tail = last_leaf  # noqa: SLF001
     return new_key_order

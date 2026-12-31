@@ -55,7 +55,7 @@ class _Parser:
         # decides ``section_blank_separated``, so keep the gap itself
         # and classify it once at the end rather than at every header.
         latest_section_gap: str | None = None
-        host_path: tuple[str, ...] = ()
+        host_depth = 0
         prev: Slot | None = None
 
         while sc.pos < end:
@@ -69,14 +69,14 @@ class _Parser:
             slot: Slot
             if ch == "[":
                 slot = self._parse_header(leading)
-                if host_path:
+                if host_depth:
                     latest_section_gap = leading
-                host_path = slot.key_path
+                host_depth = len(slot.key_path)
             elif ch == "\r":
                 msg = "stray carriage return"
                 raise sc.error(msg)
             else:
-                slot = self._parse_key_value(leading, host_path)
+                slot = self._parse_key_value(leading, host_depth)
             slot._prev = prev  # noqa: SLF001
             if prev is not None:
                 prev._next = slot  # noqa: SLF001
@@ -137,7 +137,7 @@ class _Parser:
         self._host = _apply_header(self._doc, slot, (), self._error, header_at)
         return slot
 
-    def _parse_key_value(self, leading: str, host_path: tuple[str, ...]) -> KVSlot:
+    def _parse_key_value(self, leading: str, host_depth: int) -> KVSlot:
         """Parse a ``key = value`` line.
 
         Precondition: cursor is at the start of the key.
@@ -152,7 +152,7 @@ class _Parser:
         slot = KVSlot(
             leading,
             eol,
-            host_path,
+            host_depth,
             key_parts,
             key_seps,
             key_path,

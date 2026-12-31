@@ -191,7 +191,7 @@ maintains rather than making construction go through live edits.
     — the line's whole end-of-line run, gap + comment + terminator,
     verbatim, so that a line's tail costs the cycle collector nothing)
     and intrusive linked-list pointers (`_prev`, `_next`, `_order`).
-  - `KVSlot` — one `key = value` line (`host_path`, `key_parts`,
+  - `KVSlot` — one `key = value` line (`host_depth`, `key_parts`,
     `key_seps`, `key_path`, `pre_eq`, `post_eq`, `value`).
   - `StructuralHeaderSlot` — one `[a.b]` / `[[a.b]]` header
     (`key_parts`, `key_seps`, `key_path`, `inner_pre`, `inner_post`,
