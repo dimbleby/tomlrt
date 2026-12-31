@@ -456,7 +456,6 @@ class Array(_ViewBase, list[Any]):
             list.__delitem__(self, selection)
             splice_out(self._value, selection, self._doc_newline)
 
-    # Narrower than list.__add__, which builds a plain list of anything.
     @override
     def __iadd__(self, values: Iterable[TomlInput]) -> Self:  # type: ignore[override]
         self.extend(values)
