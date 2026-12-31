@@ -1307,7 +1307,7 @@ def test_assign_plain_dict_becomes_inline_table() -> None:
 def test_assign_tuple_rejected() -> None:
     doc = tomlrt.loads("x = 0\n")
     with pytest.raises(TypeError, match="tuple"):
-        doc["x"] = (1, 2, 3)
+        doc["x"] = (1, 2, 3)  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
 
 
 def test_assign_mappingproxy_becomes_inline_table() -> None:
@@ -1326,7 +1326,7 @@ def test_assign_mappingproxy_becomes_inline_table() -> None:
 def test_assign_bytes_rejected() -> None:
     doc = tomlrt.loads("x = 0\n")
     with pytest.raises(TypeError, match="bytes"):
-        doc["x"] = b"hi"
+        doc["x"] = b"hi"  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
 
 
 def test_assign_nested_dict_in_list() -> None:
@@ -1343,7 +1343,7 @@ def test_assign_nested_dict_in_list() -> None:
 def test_assign_unsupported_type_raises() -> None:
     doc = tomlrt.loads("x = 0\n")
     with pytest.raises(TypeError, match="cannot convert"):
-        doc["x"] = object()
+        doc["x"] = object()  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
 
 
 def test_assign_inline_table_with_unsupported_value_raises() -> None:
@@ -1362,7 +1362,7 @@ def test_assign_inline_array_with_unsupported_value_raises() -> None:
 def test_assign_inline_table_with_non_str_key_raises() -> None:
     doc = tomlrt.loads("x = 0\n")
     with pytest.raises(TypeError, match="must be str"):
-        doc["x"] = {1: "v"}
+        doc["x"] = {1: "v"}  # type: ignore[dict-item]  # ty: ignore[invalid-assignment]
 
 
 def test_assign_inline_table_containing_aot_value_rejected() -> None:

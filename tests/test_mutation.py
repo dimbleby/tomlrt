@@ -13,6 +13,8 @@ from _helpers import td
 if TYPE_CHECKING:
     from collections.abc import MutableMapping
 
+    from tomlrt import TomlInput
+
 import pytest
 
 import tomlrt
@@ -63,11 +65,11 @@ def test_failed_inline_conversion_keeps_structural_binding(
     source: str, shape: str
 ) -> None:
     bad = _UNPRINTABLE_INT
-    value = {"scalar": bad, "array": [bad], "table": {"x": bad}}[shape]
+    values: dict[str, TomlInput] = {"scalar": bad, "array": [bad], "table": {"x": bad}}
     doc = tomlrt.loads(source)
     held = doc["target"]
     with pytest.raises(ValueError, match="integer string conversion"):
-        doc["target"] = value
+        doc["target"] = values[shape]
     assert doc["target"] is held
     assert tomlrt.dumps(doc) == source
 
@@ -1311,7 +1313,7 @@ def test_array_setitem_slice_invalid_value_is_atomic(index: slice) -> None:
     xs = doc.array("xs")
 
     with pytest.raises(TypeError):
-        xs[index] = [2, object()]
+        xs[index] = [2, object()]  # type: ignore[list-item]  # ty: ignore[invalid-assignment]
 
     assert list(xs) == [1, 3, 5]
     rendered = tomlrt.dumps(doc)
@@ -1604,7 +1606,7 @@ def test_array_extend_invalid_value_is_atomic() -> None:
     xs = doc.array("xs")
 
     with pytest.raises(TypeError):
-        xs.extend([2, object()])
+        xs.extend([2, object()])  # type: ignore[list-item]  # ty: ignore[invalid-argument-type]
 
     assert list(xs) == [1]
     rendered = tomlrt.dumps(doc)
@@ -1675,7 +1677,7 @@ def test_array_failed_bulk_mutation_does_not_attach_input(value: Any) -> None:
     doc = tomlrt.loads("xs = []\n")
 
     with pytest.raises(TypeError):
-        doc.array("xs").extend([value, object()])
+        doc.array("xs").extend([value, object()])  # type: ignore[list-item]  # ty: ignore[invalid-argument-type]
 
     doc["kept"] = value
     assert doc["kept"] is value
@@ -12003,7 +12005,7 @@ def test_array_del_tail_preserves_survivor_eol_comment() -> None:
 def test_update_rejects_multiple_positional_args() -> None:
     doc = tomlrt.loads("a = 1\n")
     with pytest.raises(TypeError, match="at most 1 argument"):
-        doc.update({"b": 2}, {"c": 3})
+        doc.update({"b": 2}, {"c": 3})  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]
 
 
 def test_inline_setitem_non_coerceable_matches_regular_table() -> None:
@@ -12014,13 +12016,13 @@ def test_inline_setitem_non_coerceable_matches_regular_table() -> None:
     doc = tomlrt.loads("t = {a = 1}\n")
     inline = doc.table("t")
     with pytest.raises(TypeError, match="cannot convert set"):
-        inline["x"] = {1, 2, 3}
+        inline["x"] = {1, 2, 3}  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
 
 
 def test_insert_new_key_non_coerceable_type_raises() -> None:
     doc = tomlrt.loads("a = 1\n")
     with pytest.raises(TypeError, match="cannot convert set"):
-        doc["b"] = {1, 2, 3}
+        doc["b"] = {1, 2, 3}  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
 
 
 # ---------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import IO, TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any
 
 from tomlrt._container import Document
 from tomlrt._errors import TOMLParseError
@@ -12,13 +12,15 @@ from tomlrt._synth import render_mapping
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from _typeshed import SupportsRead, SupportsWrite
+
 
 def loads(text: str) -> Document:
     """Parse a TOML document string into a [`Document`][tomlrt.Document]."""
     return _Parser(text).parse()
 
 
-def load(fp: IO[bytes]) -> Document:
+def load(fp: SupportsRead[bytes | bytearray]) -> Document:
     """Parse a TOML document from a *binary* file-like object.
 
     The file must be opened in binary mode (``open(path, "rb")``).
@@ -59,7 +61,7 @@ def dumps(data: Mapping[str, Any]) -> str:
     return render_mapping(data)
 
 
-def dump(data: Mapping[str, Any], fp: IO[bytes]) -> None:
+def dump(data: Mapping[str, Any], fp: SupportsWrite[bytes]) -> None:
     """Serialize a [`Document`][tomlrt.Document] and write it to a *binary* stream.
 
     The file must be opened in binary mode (``open(path, "wb")``).

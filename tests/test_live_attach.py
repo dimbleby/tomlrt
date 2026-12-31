@@ -2856,7 +2856,7 @@ def test_failed_update_keeps_what_it_had_stored() -> None:
     del source["private"]
     target = tomlrt.loads("keep = 0\n")
     with pytest.raises(TypeError, match="cannot convert NoneType"):
-        target.update({"moved": private, "bad": None})
+        target.update({"moved": private, "bad": None})  # type: ignore[dict-item]  # ty: ignore[no-matching-overload]
     assert target.table("moved") is private
     target["copied"] = private
     assert target.table("copied") is not private

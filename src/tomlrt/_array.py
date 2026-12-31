@@ -314,7 +314,7 @@ class Array(_ViewBase, list[Any]):
             self._validate_item(value)
 
     @override
-    def append(self, value: Any) -> None:
+    def append(self, value: TomlInput) -> None:
         cst, decoded = self._prepare_item(value)
         self._append_item(cst, decoded, separator(self._value))
 
@@ -333,7 +333,7 @@ class Array(_ViewBase, list[Any]):
                 sep = separator(self._value)
 
     @override
-    def extend(self, values: Iterable[Any]) -> None:
+    def extend(self, values: Iterable[TomlInput]) -> None:
         # Snapshot so ``arr.extend(arr)`` duplicates once like list does.
         snapshot = list(values)
         if not snapshot:
@@ -357,7 +357,7 @@ class Array(_ViewBase, list[Any]):
         _remove_value(self, value, "Array.remove(x): x not in array")
 
     @override
-    def insert(self, index: SupportsIndex, value: Any) -> None:
+    def insert(self, index: SupportsIndex, value: TomlInput) -> None:
         i = _norm_insert_index(index, len(self))
         cst, decoded = self._prepare_item(value)
         if i == len(self):
@@ -406,9 +406,9 @@ class Array(_ViewBase, list[Any]):
         list.__init__(self, new_decoded)
 
     @overload
-    def __setitem__(self, index: SupportsIndex, value: Any) -> None: ...
+    def __setitem__(self, index: SupportsIndex, value: TomlInput) -> None: ...
     @overload
-    def __setitem__(self, index: slice, value: Iterable[Any]) -> None: ...
+    def __setitem__(self, index: slice, value: Iterable[TomlInput]) -> None: ...
     @override
     def __setitem__(
         self,
@@ -456,8 +456,9 @@ class Array(_ViewBase, list[Any]):
             list.__delitem__(self, selection)
             splice_out(self._value, selection, self._doc_newline)
 
+    # Narrower than list.__add__, which builds a plain list of anything.
     @override
-    def __iadd__(self, values: Iterable[Any]) -> Self:
+    def __iadd__(self, values: Iterable[TomlInput]) -> Self:  # type: ignore[override]
         self.extend(values)
         return self
 
