@@ -1114,6 +1114,37 @@ def test_dotted_graft_keeps_its_place_among_plain_keys() -> None:
         """)
 
 
+def test_graft_emptied_during_synthesis_is_not_silently_omitted() -> None:
+    rows = tomlrt.loads("[[rows]]\n").aot("rows")
+
+    class ClearRows(dict[str, int]):
+        @override
+        def items(self) -> Any:
+            rows.clear()
+            return super().items()
+
+    with pytest.raises(ValueError, match="source layout changed"):
+        tomlrt.dumps({"rows": rows, "later": ClearRows()})
+
+
+def test_dotted_graft_after_empty_cloned_entry() -> None:
+    source = tomlrt.loads(
+        td("""
+        a.x = 1
+        [empty] # keep
+        """).rstrip()
+    )
+    data = {"rows": [source.table("empty")], "g": source.table("a")}
+    doc = tomlrt.Document(data)
+    assert list(doc) == ["rows", "g"]
+    expected = td("""
+        g.x = 1
+
+        [[rows]] # keep
+        """).rstrip()
+    assert tomlrt.dumps(doc) == tomlrt.dumps(data) == expected
+
+
 def test_implicit_graft_splits_its_body_from_its_subsections() -> None:
     """A header-less section spells itself in both regions of its host.
 
