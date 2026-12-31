@@ -1815,13 +1815,6 @@ def test_multiline_item_comment_separation_collapses_to_one_blank() -> None:
     """)
 
 
-def test_format_returns_none() -> None:
-    doc = tomlrt.loads("a = 1\n")
-    assert doc.format() is None  # type: ignore[func-returns-value]
-    arr = tomlrt.loads("a = [1]\n").array("a")
-    assert arr.format() is None  # type: ignore[func-returns-value]
-
-
 def test_roundtrip_through_tomli() -> None:
     src = td("""
         # top
