@@ -1258,21 +1258,19 @@ TomlInput: TypeAlias = (
     | Array
     | AoT
     | Table
-    | Mapping[str, Any]
+    | Mapping[str, "TomlInput"]
     | list[Any]
 )
 """Values accepted by mutators and factories.
 
 Includes [`Table`][tomlrt.Table], [`Array`][tomlrt.Array],
 [`AoT`][tomlrt.AoT], any TOML scalar (`str`, `int`, `float`, `bool`,
-`datetime`, `date`, `time`), and plain `Mapping[str, Any]` /
+`datetime`, `date`, `time`), and plain `Mapping[str, TomlInput]` /
 `list[Any]`.
 
-The nested `list` / `Mapping` arms intentionally use `Any` for
-elements: tightening to a recursive alias would trip over Python's
-invariant container generics (a `list[int]` is not assignable to
-`list[TomlInput]`). Invalid elements are rejected at runtime when
-the value is assigned.
+Mapping values are checked recursively. Lists use `Any` because `list`
+is invariant: a `list[int]` is not assignable to `list[TomlInput]`.
+Invalid list elements are rejected at runtime when the value is assigned.
 """
 
 

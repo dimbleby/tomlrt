@@ -1350,7 +1350,7 @@ def test_assign_inline_table_with_unsupported_value_raises() -> None:
     """Synthesis recurses into mappings; the inner value gets the same check."""
     doc = tomlrt.loads("x = 0\n")
     with pytest.raises(TypeError, match="cannot convert"):
-        doc["x"] = {"a": object()}
+        doc["x"] = {"a": object()}  # type: ignore[dict-item]  # ty: ignore[invalid-assignment]
 
 
 def test_assign_inline_array_with_unsupported_value_raises() -> None:

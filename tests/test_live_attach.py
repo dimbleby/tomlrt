@@ -1443,7 +1443,7 @@ def test_outer_plain_dict_remains_snapshot() -> None:
     # assignment does *not* show up in the document, even though a
     # nested typed container inside it attaches live.
     doc = tomlrt.loads("")
-    plain: dict[str, object] = {"y": Table.inline({"z": 1})}
+    plain: dict[str, tomlrt.TomlInput] = {"y": Table.inline({"z": 1})}
     doc["x"] = plain
     plain["new"] = 42  # outer is snapshot — not visible in doc
     out = tomlrt.dumps(doc)

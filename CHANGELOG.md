@@ -11,8 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Assignment, `update`, `|=`, and inline-array `append`, `insert`, `extend`,
   and `+=` now type-check their values against `TomlInput`, as `Array(...)`,
-  `Table.section`, `Table.inline`, and `AoT` already did. Runtime validation
-  and dynamic reads are unchanged.
+  `Table.section`, `Table.inline`, and `AoT` already did. `TomlInput` now
+  checks nested mapping values recursively, but not list elements.
+  Runtime validation and dynamic reads are unchanged.
 - Type checkers now accept binary streams such as `gzip.GzipFile`.
 - Promoting a dotted array of inline tables now uses the document's
   usual section spacing, even after an empty section.
